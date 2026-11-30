@@ -39,21 +39,27 @@ um usuário Free consegue usar IA, simulador e conectar bancos ilimitados chaman
 
 ## Fase 2 — Cobrança e assinaturas
 
-**[DECISÃO DO DIOGO]** Qual plataforma de pagamento? Opções comuns no Brasil: Stripe, Asaas, Mercado Pago, Kiwify, Hotmart, Eduzz.
-Requisitos mínimos: cobrança recorrente, Pix e cartão, e **webhook** (aviso automático de pagamento/cancelamento).
+~~**[DECISÃO DO DIOGO]** Qual plataforma de pagamento?~~ ~~**[DECISÃO DO DIOGO]** Preços finais.~~
 
-**[DECISÃO DO DIOGO]** Preços finais. Hoje o código tem Pro R$97 e Business R$197 (`src/lib/plans.ts`); a página `/pricing` e o briefing antigo citavam R$29/R$79. Unificar em um só lugar.
+> **Decisões (30/11/2026):**
+> - **Plataforma: Mercado Pago**, com a API de Assinaturas (`preapproval`) e webhooks validados pelo cabeçalho `x-signature`.
+> - **Preços: Pro R$ 97/mês e Business R$ 197/mês**, definidos **só** em `src/lib/plans.ts`; a página `/pricing` lê de lá.
+> - Montar e testar primeiro no **modo de teste** do Mercado Pago.
+>
+> Observação: as assinaturas do Mercado Pago cobram em **cartão de crédito** (e saldo em conta MP).
+> **Pix não aparece como meio de cobrança recorrente** na API de Assinaturas (confirmar no teste) — se Pix for indispensável,
+> será preciso um fluxo separado (ex.: cobrança avulsa mensal por Pix), a decidir.
 
-- [ ] Criar tabela `subscriptions` (user_id, provedor, id externo do cliente e da assinatura, plano, status, período atual, data de cancelamento, criado/atualizado).
-- [ ] Criar `api/billing/checkout`: gera o link de pagamento do plano escolhido, com o `user_id` nos metadados. Substitui o mock em `api/stripe/checkout`.
-- [ ] Criar `api/billing/webhook`: **valida a assinatura/segredo do provedor** (sem isso, qualquer um "vira Pro"), é idempotente (o mesmo evento duas vezes não quebra nada) e atualiza `subscriptions` + `user_plans`:
+- [x] Criar tabela `subscriptions` (user_id, provedor, id externo do cliente e da assinatura, plano, status, período atual, data de cancelamento, criado/atualizado).
+- [x] Criar `api/billing/checkout`: gera o link de pagamento do plano escolhido, com o `user_id` nos metadados. Substitui o mock em `api/stripe/checkout`.
+- [x] Criar `api/billing/webhook`: **valida a assinatura/segredo do provedor** (sem isso, qualquer um "vira Pro"), é idempotente (o mesmo evento duas vezes não quebra nada) e atualiza `subscriptions` + `user_plans`:
   - pagamento aprovado / renovado → plano ativo
   - pagamento atrasado → período de carência (ex.: 3 dias) e depois volta para Free
   - cancelado / reembolsado / chargeback → volta para Free no fim do período pago
-- [ ] Este endpoint precisa ficar fora da exigência de login do `middleware.ts`, mas protegido pela validação do provedor.
-- [ ] Tela Perfil: mostrar plano, status, próxima cobrança e botão "Gerenciar assinatura" / "Cancelar".
-- [ ] Página `/pricing`: botões levam ao checkout real; depois do pagamento, voltar para `/perfil?upgrade=success`.
-- [ ] Testar o fluxo inteiro no modo de teste (sandbox) do provedor antes de ligar o modo real.
+- [x] Este endpoint precisa ficar fora da exigência de login do `middleware.ts`, mas protegido pela validação do provedor.
+- [x] Tela Perfil: mostrar plano, status, próxima cobrança e botão "Gerenciar assinatura" / "Cancelar".
+- [x] Página `/pricing`: botões levam ao checkout real; depois do pagamento, voltar para `/perfil?upgrade=success`.
+- [ ] Testar o fluxo inteiro no modo de teste (sandbox) do provedor antes de ligar o modo real. _(aguardando as credenciais de teste do Mercado Pago)_
 
 ## Fase 3 — Dados bancários (Open Finance)
 
@@ -90,8 +96,8 @@ Requisitos mínimos: cobrança recorrente, Pix e cartão, e **webhook** (aviso a
 
 ## Decisões pendentes do Diogo (resumo)
 
-1. Plataforma de pagamento (Fase 2)
-2. Preços finais de Pro e Business (Fase 2)
+1. ~~Plataforma de pagamento (Fase 2)~~ → Mercado Pago (decidido em 30/11/2026)
+2. ~~Preços finais de Pro e Business (Fase 2)~~ → R$ 97 / R$ 197 (decidido em 30/11/2026)
 3. Plano comercial de Open Finance — Pluggy ou outra (Fase 3)
 4. Advogado para Termos e Política de Privacidade (Fase 4)
 5. Upgrade de Vercel e Supabase (Fase 5)

@@ -10,7 +10,13 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Todas as API routes exigem um token válido, verificado pelo Supabase
+  // Exceção única: avisos do Mercado Pago não têm login de usuário.
+  // A própria rota valida a assinatura (x-signature) e recusa avisos falsos.
+  if (pathname === "/api/billing/webhook") {
+    return NextResponse.next();
+  }
+
+  // Todas as outras API routes exigem um token válido, verificado pelo Supabase
   const token = getBearerToken(request);
   if (!token) {
     return NextResponse.json({ error: "Não autorizado — token ausente" }, { status: 401 });

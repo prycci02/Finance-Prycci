@@ -29,15 +29,18 @@ const FEATURE_NAMES: Record<BooleanFeature, string> = {
 // Lê o plano do usuário. Se o banco falhar, LANÇA erro (não finge que é Free
 // nem libera tudo) — a rota que chamou devolve 500.
 export async function getUserPlan(userId: string): Promise<UserPlan> {
-  const [row] = await sql`SELECT plan, status, role FROM user_plans WHERE user_id = ${userId}`;
+  const [row] = await sql`SELECT plan, status, role, plan_expires_at FROM user_plans WHERE user_id = ${userId}`;
 
   const role: Role = row?.role === "owner" ? "owner" : "user";
   if (role === "owner") {
     return { plan: "business", status: "active", role, limits: getPlanLimits("business") };
   }
 
+  // plan_expires_at: fim do período pago (+ carência). Passou → volta a ser Free,
+  // mesmo que nenhum aviso do provedor de pagamento tenha chegado.
+  const expired = row?.plan_expires_at != null && new Date(row.plan_expires_at) <= new Date();
   const plan: PlanType =
-    row && row.status === "active" && row.plan in PLANS ? (row.plan as PlanType) : "free";
+    row && row.status === "active" && !expired && row.plan in PLANS ? (row.plan as PlanType) : "free";
   return { plan, status: row?.status ?? "active", role, limits: getPlanLimits(plan) };
 }
 

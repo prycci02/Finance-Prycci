@@ -15,6 +15,7 @@ Roteiro de lançamento: [`docs/PLANO-LANCAMENTO.md`](docs/PLANO-LANCAMENTO.md).
 | Supabase | Login (Auth) e banco Postgres |
 | Pluggy | Conexão com os bancos (Open Finance) |
 | Google Gemini | IA dos Insights, chat e análise de crédito |
+| Mercado Pago | Assinaturas Pro/Business (`src/lib/billing/`, rotas `api/billing/*`) |
 | Vercel | Hospedagem |
 
 ## Estrutura
@@ -56,6 +57,10 @@ supabase/migrations/    histórico do banco (aplicar em ordem: 001, 002, ...)
    PLUGGY_CLIENT_ID=
    PLUGGY_CLIENT_SECRET=
    GEMINI_API_KEY=
+   MP_ACCESS_TOKEN=                  # Mercado Pago (TEST-... no modo de teste)
+   MP_WEBHOOK_SECRET=                # Mercado Pago → Webhooks → assinatura secreta
+   MP_TEST_PAYER_EMAIL=              # só no modo de teste: e-mail do comprador de teste
+   NEXT_PUBLIC_APP_URL=              # ex.: https://finance-prycci-nine.vercel.app
    ```
    Com acesso à Vercel, `npx vercel env pull .env.local --environment=production` baixa as
    variáveis não secretas; as secretas precisam ser preenchidas à mão.
