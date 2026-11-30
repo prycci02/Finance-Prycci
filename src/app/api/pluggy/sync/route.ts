@@ -253,13 +253,14 @@ async function syncLoans(pluggy: Pluggy, dbItem: { id: string; item_id: string }
     log(`  ${loans.length} loans`);
     if (loans.length > 0) console.log("LOANS RAW:", JSON.stringify(loans.slice(0, 3), null, 2));
     for (const loan of loans) {
-      await sql`INSERT INTO loans (item_id, pluggy_loan_id, institution_name, name, total_amount, installment_amount, total_installments, paid_installments, outstanding_balance, interest_rate, updated_at)
+      await sql`INSERT INTO loans (item_id, pluggy_loan_id, institution_name, name, total_amount, installment_amount, total_installments, paid_installments, outstanding_balance, interest_rate, user_id, updated_at)
         VALUES (${dbItem.id}::uuid, ${loan.id}, ${institutionName}, ${loan.productName}, ${loan.contractAmount || 0}, ${0},
                 ${loan.installments?.totalNumberOfInstallments || 0}, ${loan.installments?.paidInstallments || 0},
-                ${loan.payments?.contractOutstandingBalance || 0}, ${loan.CET || 0}, now())
+                ${loan.payments?.contractOutstandingBalance || 0}, ${loan.CET || 0}, ${userId}, now())
         ON CONFLICT (pluggy_loan_id) DO UPDATE SET institution_name = EXCLUDED.institution_name, name = EXCLUDED.name,
           total_amount = EXCLUDED.total_amount, total_installments = EXCLUDED.total_installments,
-          paid_installments = EXCLUDED.paid_installments, outstanding_balance = EXCLUDED.outstanding_balance, interest_rate = EXCLUDED.interest_rate, updated_at = now()`;
+          paid_installments = EXCLUDED.paid_installments, outstanding_balance = EXCLUDED.outstanding_balance, interest_rate = EXCLUDED.interest_rate,
+          user_id = EXCLUDED.user_id, updated_at = now()`;
       count++;
     }
   } catch (e) { log(`  Loans indisponível: ${e instanceof Error ? e.message : String(e)}`); }
