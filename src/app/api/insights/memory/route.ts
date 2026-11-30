@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
+import { requirePlan } from "@/lib/plan-guard";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -9,6 +10,8 @@ export async function GET(request: Request) {
     const auth = await requireAuth(request);
     if (auth instanceof NextResponse) return auth;
     const { userId } = auth;
+    const denied = await requirePlan(userId, "hasAI");
+    if (denied) return denied;
 
     const memories = await sql`
       SELECT id, type, content, created_at::text AS created_at

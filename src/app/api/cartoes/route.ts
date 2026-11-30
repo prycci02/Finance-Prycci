@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
+import { clampStartDate, getUserPlan } from "@/lib/plan-guard";
 import { translateCategory } from "@/lib/categories";
 import { translateInstitution } from "@/lib/institutions";
 import sql from "@/lib/db";
@@ -22,7 +23,9 @@ export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
     const cardId = searchParams.get("cardId");
     const now = new Date();
-    const start = searchParams.get("start") ?? new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split("T")[0];
+    const rawStart = searchParams.get("start") ?? new Date(now.getFullYear(), now.getMonth(), 1).toISOString().split("T")[0];
+    // Free: histórico limitado (historyDays)
+    const start = clampStartDate(rawStart, (await getUserPlan(userId)).limits);
     const end = searchParams.get("end") ?? new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split("T")[0];
 
     const cards = await sql`

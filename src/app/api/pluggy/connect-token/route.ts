@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
+import { requireBankSlot } from "@/lib/plan-guard";
 import { createPluggyClient } from "@/lib/pluggy/client";
 import sql from "@/lib/db";
 
@@ -23,6 +24,10 @@ export async function POST(request: Request) {
       if (!owned) {
         return NextResponse.json({ error: "Este item não pertence a você" }, { status: 403 });
       }
+    } else {
+      // Conectar um banco novo: respeitar o limite de bancos do plano
+      const limited = await requireBankSlot(userId);
+      if (limited) return limited;
     }
 
     const client = createPluggyClient();

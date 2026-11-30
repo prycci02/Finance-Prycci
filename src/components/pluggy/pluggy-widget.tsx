@@ -10,29 +10,21 @@ import { usePlan } from "@/hooks/use-plan";
 
 export function PluggyWidget() {
   const [loading, setLoading] = useState(false);
-  const { limits, loading: planLoading } = usePlan();
+  const { limits, loading: planLoading, error: planError } = usePlan();
 
   async function handleConnect() {
     setLoading(true);
 
     try {
-      // Verificar limite de bancos do plano
-      const countRes = await apiFetch("/api/user/bank-count");
-      const { count } = await countRes.json();
-      if (count >= limits.maxBanks) {
-        toast({
-          title: "Limite de bancos atingido",
-          description: `Seu plano permite ${limits.maxBanks} banco(s). Faça upgrade para conectar mais.`,
-          variant: "destructive",
-        });
-        setLoading(false);
-        return;
-      }
-
-      // 1. Gerar connect token
+      // 1. Gerar connect token (o servidor confere o limite de bancos do plano)
       const tokenRes = await apiFetch("/api/pluggy/connect-token", { method: "POST" });
       if (!tokenRes.ok) {
         const err = await tokenRes.json().catch(() => ({}));
+        if (err.code === "BANK_LIMIT") {
+          toast({ title: "Limite de bancos atingido", description: err.error, variant: "destructive" });
+          setLoading(false);
+          return;
+        }
         throw new Error(err.error || `Erro ao gerar token (${tokenRes.status})`);
       }
       const { accessToken } = await tokenRes.json();
@@ -87,8 +79,9 @@ export function PluggyWidget() {
     }
   }
 
-  // Só mostra badge de limite para plano Free (maxBanks finito) e após carregar o plano
-  if (!planLoading && limits.maxBanks < Infinity) {
+  // Só mostra o selo de limite quando o plano foi carregado com sucesso e tem
+  // limite de bancos (Free). Se a API do plano falhar, não mostra nada.
+  if (!planLoading && !planError && limits.maxBanks < Infinity) {
     return (
       <div className="flex items-center gap-2">
         <Button

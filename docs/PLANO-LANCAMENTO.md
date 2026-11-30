@@ -27,15 +27,15 @@ Regras gerais para o Claude Code:
 Hoje as travas de plano existem só na tela (`UpgradeOverlay`). Nenhuma rota da API confere o plano:
 um usuário Free consegue usar IA, simulador e conectar bancos ilimitados chamando a API direto.
 
-- [ ] Criar helper `requirePlan(userId, recurso)` em `src/lib/` que lê `user_plans` e usa `getPlanLimits()` de `src/lib/plans.ts`.
-- [ ] Aplicar no servidor:
+- [x] Criar helper `requirePlan(userId, recurso)` em `src/lib/` que lê `user_plans` e usa `getPlanLimits()` de `src/lib/plans.ts`.
+- [x] Aplicar no servidor:
   - `api/insights/*` e `api/credit/ai-analysis` → exige `hasAI`
-  - `api/credito/*` (score, simulador) → exige `hasCreditScore` / `hasSimulator`
+  - `api/credito/*` (score, simulador) → exige `hasCreditScore` / `hasSimulator` _(o simulador é calculado na própria tela, sem rota de API: no servidor ele depende do score — `hasCreditScore` — e na tela tem trava própria por `hasSimulator`)_
   - `api/pluggy/items` (POST) e `api/pluggy/connect-token` (sem itemId) → respeitar `maxBanks`
   - Filtros de período → respeitar `historyDays` no Free
-- [ ] `api/user/plan`: hoje devolve "free" quando dá erro no banco, escondendo o problema. Passar a devolver erro 500 e registrar no log.
-- [ ] Papel de dono: adicionar coluna `role` em `user_plans` (`user` | `owner`). O dono (prycci02@gmail.com) tem acesso total sempre, sem depender de assinatura. Usar esse papel também para liberar rotas administrativas.
-- [ ] Mostrar o limite certo na tela (ex.: "Limite: 1" só aparece no Free).
+- [x] `api/user/plan`: hoje devolve "free" quando dá erro no banco, escondendo o problema. Passar a devolver erro 500 e registrar no log.
+- [x] Papel de dono: adicionar coluna `role` em `user_plans` (`user` | `owner`). O dono (prycci02@gmail.com) tem acesso total sempre, sem depender de assinatura. Usar esse papel também para liberar rotas administrativas.
+- [x] Mostrar o limite certo na tela (ex.: "Limite: 1" só aparece no Free).
 
 ## Fase 2 — Cobrança e assinaturas
 

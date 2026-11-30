@@ -7,8 +7,11 @@ import { type PlanType, type PlanLimits, getPlanLimits, PLANS } from "@/lib/plan
 
 interface UsePlanReturn {
   plan: PlanType;
+  role: "user" | "owner";
   limits: PlanLimits;
   loading: boolean;
+  /** true quando não foi possível descobrir o plano (erro na API). */
+  error: boolean;
   isPro: boolean;
   isBusiness: boolean;
   canUse: (feature: keyof PlanLimits) => boolean;
@@ -17,7 +20,9 @@ interface UsePlanReturn {
 export function usePlan(): UsePlanReturn {
   const { user } = useAuth();
   const [plan, setPlan] = useState<PlanType>("free");
+  const [role, setRole] = useState<"user" | "owner">("user");
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     if (!user) {
@@ -26,13 +31,14 @@ export function usePlan(): UsePlanReturn {
     }
 
     apiFetch("/api/user/plan")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.plan && data.plan in PLANS) {
-          setPlan(data.plan as PlanType);
-        }
+      .then(async (res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data.plan && data.plan in PLANS) setPlan(data.plan as PlanType);
+        if (data.role === "owner") setRole("owner");
+        setError(false);
       })
-      .catch(() => {})
+      .catch(() => setError(true))
       .finally(() => setLoading(false));
   }, [user]);
 
@@ -40,8 +46,10 @@ export function usePlan(): UsePlanReturn {
 
   return {
     plan,
+    role,
     limits,
     loading,
+    error,
     isPro: plan === "pro" || plan === "business",
     isBusiness: plan === "business",
     canUse: (feature) => {

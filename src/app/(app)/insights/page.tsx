@@ -35,7 +35,7 @@ interface InsightsData {
 const CHART_COLORS = ["#ef4444", "#f59e0b", "#3b82f6", "#8b5cf6", "#ec4899", "#14b8a6", "#f97316", "#6366f1"];
 
 export default function InsightsPage() {
-  const { isPro, loading: planLoading } = usePlan();
+  const { isPro, loading: planLoading, error: planError } = usePlan();
   const [data, setData] = useState<InsightsData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +70,7 @@ export default function InsightsPage() {
           <h1 className="text-2xl font-bold text-white">Insights</h1>
           <p className="text-sm text-slate-400">Análise financeira com IA</p>
         </div>
-        <UpgradeOverlay feature="Insights com IA" locked={!planLoading && !isPro}>
+        <UpgradeOverlay feature="Insights com IA" locked={!planLoading && !planError && !isPro}>
           <Button onClick={handleGenerate} disabled={loading} className="gap-2 bg-emerald-500 text-slate-950 hover:bg-emerald-400">
             {loading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
             {loading ? "Analisando..." : data ? "Atualizar" : "Gerar Análise"}

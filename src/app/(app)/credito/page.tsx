@@ -8,6 +8,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { BankAvatar } from "@/components/bank-avatar";
 import { formatCurrency } from "@/lib/utils";
 import { apiFetch } from "@/lib/api-client";
+import { usePlan } from "@/hooks/use-plan";
+import { UpgradeOverlay } from "@/components/upgrade-overlay";
 import { ResponsiveContainer, RadialBarChart, RadialBar } from "recharts";
 import { ShieldCheck, Calculator, CreditCard, Sparkles, RefreshCw, Info } from "lucide-react";
 
@@ -45,10 +47,17 @@ export default function CreditoPage() {
   const [simTaxa, setSimTaxa] = useState(1.99);
   const [analiseIA, setAnaliseIA] = useState("");
   const [loadingIA, setLoadingIA] = useState(false);
+  const { canUse, loading: planLoading, error: planError } = usePlan();
+  // Travas visuais (o servidor também bloqueia). Se o plano não carregar, não trava.
+  const planKnown = !planLoading && !planError;
+  const lockedScore = planKnown && !canUse("hasCreditScore");
+  const lockedSim = planKnown && !canUse("hasSimulator");
+  const lockedAI = planKnown && !canUse("hasAI");
 
   useEffect(() => {
+    if (planLoading) return;
     Promise.all([
-      apiFetch("/api/credit/score").then((r) => r.json()),
+      lockedScore ? Promise.resolve(null) : apiFetch("/api/credit/score").then((r) => (r.ok ? r.json() : null)),
       apiFetch("/api/cartoes").then((r) => r.json()),
     ]).then(([score, cartoes]) => {
       setScoreData(score);
@@ -62,7 +71,7 @@ export default function CreditoPage() {
         if (firstBank) { setSimBanco(firstBank); setSimTaxa(BANK_RATES[firstBank] || 1.99); }
       }
     }).finally(() => setLoading(false));
-  }, []);
+  }, [planLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const taxaMensal = simTaxa / 100;
   const parcela = taxaMensal > 0
@@ -83,7 +92,7 @@ export default function CreditoPage() {
   }
 
   useEffect(() => {
-    if (!loading && scoreData && !analiseIA) gerarAnaliseIA();
+    if (!loading && scoreData && !analiseIA && !lockedAI) gerarAnaliseIA();
   }, [loading, scoreData]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (loading) return <CreditoSkeleton />;
@@ -98,6 +107,8 @@ export default function CreditoPage() {
         <p className="text-sm text-slate-400">Score, capacidade e simulador</p>
       </div>
 
+      <UpgradeOverlay feature="Score de crédito e capacidade de empréstimo" locked={lockedScore}>
+      <div className="space-y-6">
       {/* SCORE */}
       <Card className="border-slate-800 bg-slate-900">
         <CardHeader>
@@ -148,7 +159,11 @@ export default function CreditoPage() {
         </CardContent>
       </Card>
 
+      </div>
+      </UpgradeOverlay>
+
       {/* SIMULADOR */}
+      <UpgradeOverlay feature="Simulador de crédito" locked={lockedSim}>
       <Card className="border-slate-800 bg-slate-900">
         <CardHeader><CardTitle className="flex items-center gap-2 text-white"><Calculator className="h-5 w-5" />Simulador de Financiamento</CardTitle></CardHeader>
         <CardContent>
@@ -207,6 +222,7 @@ export default function CreditoPage() {
           </div>
         </CardContent>
       </Card>
+      </UpgradeOverlay>
 
       {/* LIMITES POR BANCO */}
       {cards.length > 0 && (
@@ -239,6 +255,7 @@ export default function CreditoPage() {
       )}
 
       {/* ANÁLISE IA */}
+      <UpgradeOverlay feature="Análise de crédito com IA" locked={lockedAI}>
       <Card className="border-l-4 border-l-emerald-500 border-slate-800 bg-slate-900">
         <CardHeader>
           <div className="flex items-center justify-between">
@@ -259,6 +276,7 @@ export default function CreditoPage() {
           )}
         </CardContent>
       </Card>
+      </UpgradeOverlay>
     </div>
   );
 }

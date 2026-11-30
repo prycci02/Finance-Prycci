@@ -7,6 +7,8 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency } from "@/lib/utils";
 import { apiFetch } from "@/lib/api-client";
+import { usePlan } from "@/hooks/use-plan";
+import { UpgradeOverlay } from "@/components/upgrade-overlay";
 import { Receipt, AlertTriangle, Clock, CheckCircle, Sparkles, RefreshCw } from "lucide-react";
 
 interface Loan {
@@ -29,6 +31,8 @@ export default function DividasPage() {
   const [loading, setLoading] = useState(true);
   const [analise, setAnalise] = useState("");
   const [loadingIA, setLoadingIA] = useState(false);
+  const { canUse, loading: planLoading, error: planError } = usePlan();
+  const lockedAI = !planLoading && !planError && !canUse("hasAI");
 
   useEffect(() => {
     Promise.all([
@@ -45,8 +49,8 @@ export default function DividasPage() {
 
   // Auto-gerar análise
   useEffect(() => {
-    if (!loading && (loans.length > 0 || bills.length > 0)) gerarAnalise();
-  }, [loading]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!loading && !planLoading && !lockedAI && (loans.length > 0 || bills.length > 0)) gerarAnalise();
+  }, [loading, planLoading]); // eslint-disable-line react-hooks/exhaustive-deps
 
   async function gerarAnalise() {
     setLoadingIA(true);
@@ -174,6 +178,7 @@ export default function DividasPage() {
 
       {/* Análise IA */}
       {(loans.length > 0 || bills.length > 0) && (
+        <UpgradeOverlay feature="Análise das dívidas com IA" locked={lockedAI}>
         <Card className="border-l-4 border-l-emerald-500 border-slate-800 bg-slate-900">
           <CardHeader>
             <div className="flex items-center justify-between">
@@ -192,6 +197,7 @@ export default function DividasPage() {
             ) : null}
           </CardContent>
         </Card>
+        </UpgradeOverlay>
       )}
     </div>
   );
