@@ -1,8 +1,6 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-
-// Rotas que NÃO precisam de autenticação
-const publicApiPaths = ["/api/debug-env", "/api/debug-auth", "/api/setup-tables"];
+import { getBearerToken, verifySupabaseToken } from "@/lib/supabase/verify-token";
 
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
@@ -12,37 +10,21 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // APIs públicas
-  if (publicApiPaths.some((p) => pathname.startsWith(p))) {
-    return NextResponse.next();
-  }
-
-  // API routes: exigir Authorization header com JWT
-  const authHeader = request.headers.get("Authorization");
-  if (!authHeader?.startsWith("Bearer ")) {
+  // Todas as API routes exigem um token válido, verificado pelo Supabase
+  const token = getBearerToken(request);
+  if (!token) {
     return NextResponse.json({ error: "Não autorizado — token ausente" }, { status: 401 });
   }
 
-  const token = authHeader.slice(7);
-
-  try {
-    const payload = JSON.parse(atob(token.split(".")[1]));
-    const userId = payload.sub;
-
-    if (!userId) {
-      return NextResponse.json({ error: "Token inválido" }, { status: 401 });
-    }
-
-    if (payload.exp && payload.exp < Math.floor(Date.now() / 1000)) {
-      return NextResponse.json({ error: "Token expirado" }, { status: 401 });
-    }
-
-    const requestHeaders = new Headers(request.headers);
-    requestHeaders.set("x-user-id", userId);
-    return NextResponse.next({ request: { headers: requestHeaders } });
-  } catch {
-    return NextResponse.json({ error: "Token inválido" }, { status: 401 });
+  const userId = await verifySupabaseToken(token);
+  if (!userId) {
+    return NextResponse.json({ error: "Token inválido ou expirado" }, { status: 401 });
   }
+
+  // Sobrescreve qualquer x-user-id enviado pelo cliente
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-user-id", userId);
+  return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
 export const config = {

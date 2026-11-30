@@ -17,18 +17,32 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "itemId é obrigatório" }, { status: 400 });
     }
 
+    // Se o item já está cadastrado para outro usuário, recusar (não transferir o dono)
+    const [existing] = await sql`
+      SELECT user_id FROM pluggy_items WHERE item_id = ${itemId}
+    `;
+    if (existing && existing.user_id !== userId) {
+      return NextResponse.json({ error: "Este item não pertence a você" }, { status: 403 });
+    }
+
     const pluggy = createPluggyClient();
     const item = await pluggy.fetchItem(itemId);
 
+    // O WHERE do ON CONFLICT garante que, mesmo numa corrida entre duas requisições,
+    // só o dono atual consegue atualizar o item — o user_id nunca é trocado.
     const [row] = await sql`
       INSERT INTO pluggy_items (item_id, institution_name, status, user_id)
       VALUES (${itemId}, ${item.connector.name}, ${item.status}, ${userId})
       ON CONFLICT (item_id) DO UPDATE SET
         institution_name = EXCLUDED.institution_name,
-        status = EXCLUDED.status,
-        user_id = EXCLUDED.user_id
+        status = EXCLUDED.status
+      WHERE pluggy_items.user_id = EXCLUDED.user_id
       RETURNING *
     `;
+
+    if (!row) {
+      return NextResponse.json({ error: "Este item não pertence a você" }, { status: 403 });
+    }
 
     return NextResponse.json({ item: row });
   } catch (error) {
