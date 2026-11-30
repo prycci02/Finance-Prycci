@@ -1,36 +1,79 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Prycci Finance (FinanceOS)
 
-## Getting Started
+App web de finanças pessoais. O usuário conecta as contas bancárias via Open Finance e vê tudo
+num só lugar: saldos, cartões, dívidas, investimentos, score de crédito e um assistente com IA.
 
-First, run the development server:
+Planos: **Free**, **Pro** e **Business** (limites em `src/lib/plans.ts`).
+Roteiro de lançamento: [`docs/PLANO-LANCAMENTO.md`](docs/PLANO-LANCAMENTO.md).
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Tecnologias
+
+| Peça | Uso |
+|---|---|
+| Next.js 14 (App Router) + React + TypeScript | Telas e rotas de API no mesmo projeto |
+| Tailwind + Radix/shadcn | Interface |
+| Supabase | Login (Auth) e banco Postgres |
+| Pluggy | Conexão com os bancos (Open Finance) |
+| Google Gemini | IA dos Insights, chat e análise de crédito |
+| Vercel | Hospedagem |
+
+## Estrutura
+
+```
+src/
+├── app/
+│   ├── (app)/          telas da área logada: dashboard, contas, cartoes, credito,
+│   │                   dividas, investimentos, insights, perfil
+│   ├── api/            back-end: uma rota por tela + pluggy/, insights/, user/
+│   ├── login, cadastro, recuperar-senha, pricing   (páginas públicas)
+├── components/         componentes de tela reutilizáveis
+├── lib/                db.ts (Postgres), api-auth.ts (login nas APIs),
+│                       plans.ts (planos), pluggy/, supabase/
+└── middleware.ts       exige token válido do Supabase em todas as rotas /api
+supabase/migrations/    histórico do banco (aplicar em ordem: 001, 002, ...)
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Segurança (resumo)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- Toda rota `/api` exige o token do usuário, **verificado no Supabase** (middleware + `requireAuth`).
+- O servidor acessa o banco direto pelo `DATABASE_URL`, sempre filtrando por `user_id`.
+- No banco, o RLS está ligado em todas as tabelas: pela API pública do Supabase cada usuário
+  logado só **lê** os próprios dados, e a chave anon não lê nada (migration 017).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Como rodar localmente
 
-## Learn More
+1. Instale o Node.js 20+.
+2. Instale as dependências:
+   ```bash
+   npm install
+   ```
+3. Crie o arquivo `.env.local` (nunca vai para o git) com:
+   ```
+   DATABASE_URL=                     # Supabase → Connect → Transaction pooler (porta 6543)
+   NEXT_PUBLIC_SUPABASE_URL=
+   NEXT_PUBLIC_SUPABASE_ANON_KEY=
+   SUPABASE_SERVICE_ROLE_KEY=
+   PLUGGY_CLIENT_ID=
+   PLUGGY_CLIENT_SECRET=
+   GEMINI_API_KEY=
+   ```
+   Com acesso à Vercel, `npx vercel env pull .env.local --environment=production` baixa as
+   variáveis não secretas; as secretas precisam ser preenchidas à mão.
+4. Rode:
+   ```bash
+   npm run dev
+   ```
+   e abra http://localhost:3000.
 
-To learn more about Next.js, take a look at the following resources:
+## Comandos
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+| Comando | O que faz |
+|---|---|
+| `npm run dev` | Servidor de desenvolvimento |
+| `npm run build` | Gera a versão de produção (rode antes de cada commit) |
+| `npm run lint` | Verifica o código |
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Deploy
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Cada push na branch principal publica automaticamente na Vercel (projeto `finance-prycci`).
+Mudanças no banco: criar um novo arquivo em `supabase/migrations/` e aplicá-lo pelo `DATABASE_URL`.

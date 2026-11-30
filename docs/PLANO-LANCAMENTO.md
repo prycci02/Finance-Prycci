@@ -1,0 +1,98 @@
+# Plano de Lançamento — Prycci Finance (assinaturas)
+
+Objetivo: transformar o Prycci Finance em um produto vendável por assinatura (Free / Pro / Business).
+Este arquivo é o roteiro para o Claude Code. Trabalhe **uma fase por vez**, na ordem. Ao terminar cada fase:
+rode `npm run build`, faça commit e push, e marque as tarefas como feitas aqui (`[x]`).
+
+Regras gerais para o Claude Code:
+- Explique cada mudança em português simples para o Diogo (ele não é programador).
+- Nunca mostre senhas/chaves no chat. Segredos ficam só no `.env.local` e na Vercel.
+- Mudanças no banco: criar um arquivo novo em `supabase/migrations/` (017, 018, ...) e aplicar pelo `DATABASE_URL`.
+- Antes de qualquer coisa irreversível (apagar dados, trocar chaves), pergunte ao Diogo.
+- Itens marcados **[DECISÃO DO DIOGO]** não devem ser decididos sozinho: pergunte.
+
+---
+
+## Fase 0 — Fechar a segurança e limpar o projeto
+
+- [x] Remover as políticas RLS "Allow all" de todas as tabelas; manter só as que limitam cada usuário aos próprios dados. Testar com a chave anon que nada é lido.
+- [x] Empréstimos e score com `user_id = 'default'`: passar para o dono correto; corrigir o sync para sempre gravar `user_id`.
+- [x] Remover dependências não usadas: `next-auth`, `@anthropic-ai/sdk` e o código legado em `src/lib/auth.ts` e `src/lib/supabase/rest.ts` (se nada usar).
+- [x] Remover rotas de debug restantes (`api/pluggy/debug`, `api/pluggy/debug-cache`, `api/cartoes/debug`) ou deixá-las acessíveis só ao dono (ver Fase 1, papel `owner`).
+- [x] `npm audit fix` (sem `--force`) e conferir que o build passa. _(17 → 7 alertas; os 7 restantes exigem atualizações grandes, como Next 14 → 16, e ficaram para depois.)_
+- [x] Atualizar o `README.md` com o que o app é e como rodar.
+
+## Fase 1 — Planos e travas no servidor (pré-requisito para cobrar)
+
+Hoje as travas de plano existem só na tela (`UpgradeOverlay`). Nenhuma rota da API confere o plano:
+um usuário Free consegue usar IA, simulador e conectar bancos ilimitados chamando a API direto.
+
+- [ ] Criar helper `requirePlan(userId, recurso)` em `src/lib/` que lê `user_plans` e usa `getPlanLimits()` de `src/lib/plans.ts`.
+- [ ] Aplicar no servidor:
+  - `api/insights/*` e `api/credit/ai-analysis` → exige `hasAI`
+  - `api/credito/*` (score, simulador) → exige `hasCreditScore` / `hasSimulator`
+  - `api/pluggy/items` (POST) e `api/pluggy/connect-token` (sem itemId) → respeitar `maxBanks`
+  - Filtros de período → respeitar `historyDays` no Free
+- [ ] `api/user/plan`: hoje devolve "free" quando dá erro no banco, escondendo o problema. Passar a devolver erro 500 e registrar no log.
+- [ ] Papel de dono: adicionar coluna `role` em `user_plans` (`user` | `owner`). O dono (prycci02@gmail.com) tem acesso total sempre, sem depender de assinatura. Usar esse papel também para liberar rotas administrativas.
+- [ ] Mostrar o limite certo na tela (ex.: "Limite: 1" só aparece no Free).
+
+## Fase 2 — Cobrança e assinaturas
+
+**[DECISÃO DO DIOGO]** Qual plataforma de pagamento? Opções comuns no Brasil: Stripe, Asaas, Mercado Pago, Kiwify, Hotmart, Eduzz.
+Requisitos mínimos: cobrança recorrente, Pix e cartão, e **webhook** (aviso automático de pagamento/cancelamento).
+
+**[DECISÃO DO DIOGO]** Preços finais. Hoje o código tem Pro R$97 e Business R$197 (`src/lib/plans.ts`); a página `/pricing` e o briefing antigo citavam R$29/R$79. Unificar em um só lugar.
+
+- [ ] Criar tabela `subscriptions` (user_id, provedor, id externo do cliente e da assinatura, plano, status, período atual, data de cancelamento, criado/atualizado).
+- [ ] Criar `api/billing/checkout`: gera o link de pagamento do plano escolhido, com o `user_id` nos metadados. Substitui o mock em `api/stripe/checkout`.
+- [ ] Criar `api/billing/webhook`: **valida a assinatura/segredo do provedor** (sem isso, qualquer um "vira Pro"), é idempotente (o mesmo evento duas vezes não quebra nada) e atualiza `subscriptions` + `user_plans`:
+  - pagamento aprovado / renovado → plano ativo
+  - pagamento atrasado → período de carência (ex.: 3 dias) e depois volta para Free
+  - cancelado / reembolsado / chargeback → volta para Free no fim do período pago
+- [ ] Este endpoint precisa ficar fora da exigência de login do `middleware.ts`, mas protegido pela validação do provedor.
+- [ ] Tela Perfil: mostrar plano, status, próxima cobrança e botão "Gerenciar assinatura" / "Cancelar".
+- [ ] Página `/pricing`: botões levam ao checkout real; depois do pagamento, voltar para `/perfil?upgrade=success`.
+- [ ] Testar o fluxo inteiro no modo de teste (sandbox) do provedor antes de ligar o modo real.
+
+## Fase 3 — Dados bancários (Open Finance)
+
+**[DECISÃO DO DIOGO]** O MeuPluggy é para uso pessoal. Para vender, é preciso um plano comercial da Pluggy (ou alternativa: Belvo, Tecnospeed etc.). Conversar com a Pluggy sobre plano para startup antes de lançar. Esse é o maior custo fixo do produto.
+
+- [ ] Remover o tratamento especial de "MeuPluggy" do código quando o plano comercial estiver ativo (ou manter só para a conta do dono).
+- [ ] Sincronização automática diária: rota protegida por segredo (`CRON_SECRET`) + Vercel Cron, sincronizando todos os usuários ativos em lotes (respeitando o limite de 60s por função).
+- [ ] Receber webhooks da Pluggy (item atualizado, erro de login, consentimento expirado) e avisar o usuário para reconectar o banco.
+- [ ] Mostrar na tela, por banco: data da última sincronização e status (ok / precisa reconectar).
+- [ ] Reserva: importação de extrato OFX/CSV (para quem não quer ou não consegue conectar o banco).
+
+## Fase 4 — LGPD e confiança
+
+- [ ] Páginas de Termos de Uso e Política de Privacidade (texto a ser revisado por advogado). **[DECISÃO DO DIOGO]**
+- [ ] Aceite dos termos no cadastro, com data/hora gravada.
+- [ ] "Excluir minha conta": apaga todos os dados do usuário em todas as tabelas, revoga as conexões na Pluggy e cancela a assinatura.
+- [ ] "Baixar meus dados" (exportação).
+- [ ] Revisar o que vai para o Gemini nos Insights: mandar o mínimo necessário, sem nome/CPF.
+- [ ] Rate limit nas rotas de IA e de sync (evitar abuso e conta alta no Gemini/Pluggy).
+
+## Fase 5 — Infraestrutura e operação
+
+- [ ] Vercel: sair do Hobby (não permite uso comercial) para o Pro. **[DECISÃO DO DIOGO — custo]**
+- [ ] Supabase: plano pago (backups diários, sem pausa por inatividade). **[DECISÃO DO DIOGO — custo]**
+- [ ] Domínio próprio (ex.: app.prycci.com.br) e e-mails do Supabase Auth com remetente próprio.
+- [ ] Monitoramento de erros (ex.: Sentry) e alertas quando o sync ou o webhook falharem.
+- [ ] E-mails transacionais: boas-vindas, pagamento aprovado, falha no pagamento, banco desconectado.
+
+## Fase 6 — Painel do dono (métricas do negócio)
+
+- [ ] Página `/admin` (só `role = owner`): número de usuários, assinantes por plano, MRR, cancelamentos do mês, bancos conectados, custo estimado de Pluggy e Gemini.
+
+---
+
+## Decisões pendentes do Diogo (resumo)
+
+1. Plataforma de pagamento (Fase 2)
+2. Preços finais de Pro e Business (Fase 2)
+3. Plano comercial de Open Finance — Pluggy ou outra (Fase 3)
+4. Advogado para Termos e Política de Privacidade (Fase 4)
+5. Upgrade de Vercel e Supabase (Fase 5)
+6. Enquadramento da empresa (CNPJ/regime tributário) para vender software — falar com o contador

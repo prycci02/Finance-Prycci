@@ -193,13 +193,14 @@ async function syncAccounts(pluggy: Pluggy, dbItem: { id: string; item_id: strin
       if (isCreditAccount && upserted) {
         const cd = account.creditData;
         await sql`
-          INSERT INTO credit_cards (account_id, name, last4, balance, credit_limit, available_limit, updated_at)
+          INSERT INTO credit_cards (account_id, name, last4, balance, credit_limit, available_limit, user_id, updated_at)
           VALUES (${upserted.id}::uuid, ${`${institutionName} ${cd?.brand || ""}`.trim()},
                   ${account.number?.slice(-4) || "****"}, ${Math.abs(account.balance)},
-                  ${cd?.creditLimit || 0}, ${cd?.availableCreditLimit || 0}, now())
+                  ${cd?.creditLimit || 0}, ${cd?.availableCreditLimit || 0}, ${userId}, now())
           ON CONFLICT (account_id) DO UPDATE SET
             name = EXCLUDED.name, last4 = EXCLUDED.last4, balance = EXCLUDED.balance,
-            credit_limit = EXCLUDED.credit_limit, available_limit = EXCLUDED.available_limit, updated_at = now()`;
+            credit_limit = EXCLUDED.credit_limit, available_limit = EXCLUDED.available_limit,
+            user_id = EXCLUDED.user_id, updated_at = now()`;
         creditCards++;
       }
     } catch (e) { log(`  Erro conta ${account.id}: ${e instanceof Error ? e.message : String(e)}`); }
