@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
+import { getActiveBalance, getCreditSummary } from "@/lib/credit";
+import { cardUsed } from "@/lib/credit-summary";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -17,22 +19,20 @@ export async function POST(request: Request) {
     if (auth instanceof NextResponse) return auth;
     const { userId } = auth;
 
-    const [balanceRow, creditRow, invRow, bankCount, accountsList] = await Promise.all([
-      sql`SELECT COALESCE(SUM(balance), 0)::float AS total FROM accounts WHERE user_id = ${userId} AND type NOT IN ('CREDIT', 'CREDIT_CARD')`,
-      sql`SELECT COALESCE(SUM(ABS(balance)), 0)::float AS total_used,
-                 COALESCE(SUM(COALESCE(credit_limit, 0)), 0)::float AS total_limit
-          FROM accounts WHERE user_id = ${userId} AND type IN ('CREDIT', 'CREDIT_CARD')`,
+    // Só conexões ativas: as apagadas duplicavam saldo e cartões depois de reconectar o banco
+    const [totalBalance, credit, invRow, bankCount, accountsList] = await Promise.all([
+      getActiveBalance(userId),
+      getCreditSummary(userId),
       sql`SELECT COALESCE(SUM(balance), 0)::float AS total, COUNT(*)::int AS count FROM investments WHERE user_id = ${userId}`,
-      sql`SELECT COUNT(*)::int AS total FROM pluggy_items WHERE user_id = ${userId}`,
+      sql`SELECT COUNT(*)::int AS total FROM pluggy_items WHERE user_id = ${userId} AND status <> 'DELETED'`,
       sql`SELECT a.type, a.balance::float AS balance, COALESCE(a.credit_limit,0)::float AS credit_limit,
-                 p.institution_name
+                 p.institution_name, p.source
           FROM accounts a JOIN pluggy_items p ON a.item_id = p.id
-          WHERE a.user_id = ${userId}`,
+          WHERE a.user_id = ${userId} AND p.status <> 'DELETED'`,
     ]);
 
-    const totalBalance = num(balanceRow[0]?.total);
-    const totalCreditUsed = num(creditRow[0]?.total_used);
-    const totalCreditLimit = num(creditRow[0]?.total_limit);
+    const totalCreditUsed = credit.used;
+    const totalCreditLimit = credit.limit;
     const totalInvested = num(invRow[0]?.total);
     const investmentCount = num(invRow[0]?.count);
     const connectedBanks = num(bankCount[0]?.total);
@@ -44,7 +44,7 @@ export async function POST(request: Request) {
       const e = instMap.get(name) || { name, balance: 0, creditLimit: 0, creditUsed: 0 };
       if (a.type === "CREDIT" || a.type === "CREDIT_CARD") {
         e.creditLimit += num(a.credit_limit);
-        e.creditUsed += Math.abs(num(a.balance));
+        e.creditUsed += cardUsed(num(a.balance), a.source === "manual" ? "manual" : "pluggy");
       } else {
         e.balance += num(a.balance);
       }

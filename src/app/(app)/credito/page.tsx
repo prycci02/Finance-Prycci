@@ -230,7 +230,8 @@ export default function CreditoPage() {
           <CardHeader><CardTitle className="flex items-center gap-2 text-white"><CreditCard className="h-5 w-5" />Limites por Banco</CardTitle></CardHeader>
           <CardContent className="space-y-3">
             {cards.map((card, i) => {
-              const pct = card.limit > 0 ? Math.round((card.used / card.limit) * 100) : 0;
+              const noLimit = card.limit <= 0; // banco não informou o limite
+              const pct = noLimit ? 0 : Math.round((card.used / card.limit) * 100);
               return (
                 <div key={i} className="rounded-lg border border-slate-800 p-4">
                   <div className="flex items-center gap-3">
@@ -239,13 +240,23 @@ export default function CreditoPage() {
                       <p className="truncate text-sm font-medium text-white">{card.institution}</p>
                       <p className="text-xs text-slate-500">{card.name}</p>
                     </div>
-                    <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${pct > 80 ? "bg-red-500/10 text-red-400" : pct > 50 ? "bg-yellow-500/10 text-yellow-400" : "bg-emerald-500/10 text-emerald-400"}`}>{pct}%</span>
+                    {noLimit ? (
+                      <span className="rounded-full bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-400">limite não informado</span>
+                    ) : (
+                      <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${pct > 80 ? "bg-red-500/10 text-red-400" : pct > 50 ? "bg-yellow-500/10 text-yellow-400" : "bg-emerald-500/10 text-emerald-400"}`}>{pct}%</span>
+                    )}
                   </div>
-                  <Progress value={pct} className={`mt-3 h-1.5 ${pct > 80 ? "[&>div]:bg-red-500" : pct > 50 ? "[&>div]:bg-yellow-500" : "[&>div]:bg-emerald-500"}`} />
+                  {!noLimit && (
+                    <Progress value={Math.min(pct, 100)} className={`mt-3 h-1.5 ${pct > 80 ? "[&>div]:bg-red-500" : pct > 50 ? "[&>div]:bg-yellow-500" : "[&>div]:bg-emerald-500"}`} />
+                  )}
                   <div className="mt-2 flex justify-between text-xs text-slate-500">
                     <span>Usado: <span className="text-red-400">{formatCurrency(card.used)}</span></span>
-                    <span>Limite: {formatCurrency(card.limit)}</span>
-                    <span>Disponível: <span className="text-emerald-400">{formatCurrency(card.available)}</span></span>
+                    {noLimit ? <span>Limite: não informado pelo banco</span> : (
+                      <>
+                        <span>Limite: {formatCurrency(card.limit)}</span>
+                        <span>Disponível: <span className="text-emerald-400">{formatCurrency(card.available)}</span></span>
+                      </>
+                    )}
                   </div>
                 </div>
               );

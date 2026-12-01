@@ -3,6 +3,7 @@ import { requireAuth } from "@/lib/api-auth";
 import { clampStartDate, getUserPlan } from "@/lib/plan-guard";
 import { translateCategory } from "@/lib/categories";
 import { translateInstitution } from "@/lib/institutions";
+import { getActiveBalance, getCreditSummary } from "@/lib/credit";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -39,9 +40,9 @@ export async function GET(request: Request) {
     const start = clampStartDate(rawStart, (await getUserPlan(userId)).limits);
     const end = searchParams.get("end") ?? new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().split("T")[0];
 
-    const [balRow, crRow, invRow, banksRows, incomeRow, expensesRow, topTxRows] = await Promise.all([
-      sql`SELECT COALESCE(SUM(balance), 0)::float AS v FROM accounts WHERE user_id = ${userId} AND type NOT IN ('CREDIT','CREDIT_CARD')`,
-      sql`SELECT COALESCE(SUM(ABS(balance)), 0)::float AS used, COALESCE(SUM(COALESCE(credit_limit, 0)), 0)::float AS lim FROM accounts WHERE user_id = ${userId} AND type IN ('CREDIT','CREDIT_CARD')`,
+    const [totalBalance, credit, invRow, banksRows, incomeRow, expensesRow, topTxRows] = await Promise.all([
+      getActiveBalance(userId),
+      getCreditSummary(userId),
       sql`SELECT COALESCE(SUM(balance), 0)::float AS total, COUNT(*)::int AS count FROM investments WHERE user_id = ${userId}`,
       // Bancos: pega institution_name + primeiro account name para resolver MeuPluggy
       sql`SELECT pi.institution_name, pi.status, pi.source, pi.needs_reconnect,
@@ -60,9 +61,8 @@ export async function GET(request: Request) {
           ORDER BY ABS(t.amount) DESC LIMIT 10`,
     ]);
 
-    const totalBalance = num(balRow[0]?.v);
-    const totalCreditUsed = num(crRow[0]?.used);
-    const totalCreditLimit = num(crRow[0]?.lim);
+    const totalCreditUsed = credit.used;
+    const totalCreditLimit = credit.limit;
     const totalInvested = num(invRow[0]?.total);
     const investmentCount = num(invRow[0]?.count);
     const netBalance = totalBalance + totalInvested - totalCreditUsed;
@@ -92,6 +92,10 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       totalBalance, totalCreditUsed, totalCreditLimit, totalInvested, investmentCount, netBalance,
+      // Percentual só sobre cartões com limite informado; os sem limite aparecem à parte
+      creditPercent: credit.percent, creditUsedWithLimit: credit.usedWithLimit,
+      creditAvailable: credit.available, creditUsedWithoutLimit: credit.usedWithoutLimit,
+      cardsWithoutLimit: credit.cardsWithoutLimit,
       banks, connectedBanks: banks.length,
       periodIncome, periodExpenses,
       periodNet: periodIncome - periodExpenses,

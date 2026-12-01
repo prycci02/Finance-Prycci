@@ -45,6 +45,7 @@ interface CartoesData {
   totalUsed: number;
   totalLimit: number;
   totalAvailable: number;
+  creditPercent?: number | null;   // só cartões com limite informado (servidor)
 }
 
 export default function CartoesPage() {
@@ -75,7 +76,7 @@ export default function CartoesPage() {
 
   if (loading && !data) return <CartoesSkeleton />;
 
-  const totalPercent = data ? calcPercentage(data.totalUsed, data.totalLimit) : 0;
+  const totalPercent = data ? (data.creditPercent ?? calcPercentage(data.totalUsed, data.totalLimit)) : 0;
 
   return (
     <div className="space-y-6">

@@ -3,6 +3,7 @@ import { requireAuth } from "@/lib/api-auth";
 import { clampStartDate, getUserPlan } from "@/lib/plan-guard";
 import { translateCategory } from "@/lib/categories";
 import { translateInstitution } from "@/lib/institutions";
+import { cardUsed, summarizeCredit } from "@/lib/credit-summary";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -33,15 +34,19 @@ export async function GET(request: Request) {
              a.balance::float as balance,
              COALESCE(a.credit_limit, 0)::float as credit_limit,
              a.updated_at,
-             COALESCE(p.institution_name, 'Desconhecido') as institution_name
+             COALESCE(p.institution_name, 'Desconhecido') as institution_name,
+             COALESCE(p.source, 'pluggy') as source
       FROM accounts a
       LEFT JOIN pluggy_items p ON a.item_id = p.id
       WHERE a.user_id = ${userId}
         AND (a.type IN ('CREDIT', 'CREDIT_CARD') OR COALESCE(a.credit_limit, 0) > 0)
+        -- Conexões apagadas: o mesmo cartão aparecia de novo ao reconectar o banco
+        AND COALESCE(p.status, '') <> 'DELETED'
       ORDER BY a.credit_limit DESC NULLS LAST`;
 
     const enrichedCards = cards.map((c) => {
-      const usedBalance = Math.abs(num(c.balance));
+      // Saldo positivo = valor devido; negativo = crédito a favor (não é dívida)
+      const usedBalance = cardUsed(num(c.balance), c.source === "manual" ? "manual" : "pluggy");
       const creditLimit = num(c.credit_limit);
       const availableLimit = Math.max(creditLimit - usedBalance, 0);
       const last4 = c.pluggy_account_id?.slice(-4) || "****";
@@ -56,6 +61,7 @@ export async function GET(request: Request) {
         balance: usedBalance,
         credit_limit: creditLimit,
         available_limit: availableLimit,
+        limit_unknown: creditLimit <= 0,
         updated_at: c.updated_at,
         accounts: { pluggy_items: { institution_name: banco } },
       };
@@ -72,9 +78,13 @@ export async function GET(request: Request) {
       transactions = rawTx.map((tx) => ({ ...tx, category: translateCategory(tx.category) }));
     }
 
-    const totalUsed = enrichedCards.reduce((s, c) => s + c.balance, 0);
-    const totalLimit = enrichedCards.reduce((s, c) => s + c.credit_limit, 0);
-    const totalAvailable = enrichedCards.reduce((s, c) => s + c.available_limit, 0);
+    const summary = summarizeCredit(cards.map((c) => ({
+      id: c.id, name: c.name, institution: c.institution_name, balance: num(c.balance),
+      creditLimit: num(c.credit_limit) || null, source: c.source === "manual" ? "manual" as const : "pluggy" as const,
+    })));
+    const totalUsed = summary.used;
+    const totalLimit = summary.limit;
+    const totalAvailable = summary.available;
 
     // Debug: contar total de contas de crédito no banco para esse user
     const [debugCount] = await sql`
@@ -85,6 +95,7 @@ export async function GET(request: Request) {
 
     return NextResponse.json({
       cards: enrichedCards, transactions, totalUsed, totalLimit, totalAvailable,
+      creditPercent: summary.percent, totalUsedWithoutLimit: summary.usedWithoutLimit,
       _debug: {
         userId,
         totalAccountsForUser: num(debugCount?.total),

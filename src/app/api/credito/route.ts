@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
 import { requirePlan } from "@/lib/plan-guard";
 import { translateInstitution } from "@/lib/institutions";
+import { getActiveBalance, getCreditSummary } from "@/lib/credit";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -41,13 +42,10 @@ export async function GET(request: Request) {
       ) t`;
     const avgExpense = num(avgExpenseRow[0]?.avg_expense);
 
-    // Crédito: utilização
-    const creditRow = await sql`
-      SELECT COALESCE(SUM(ABS(balance)), 0)::float AS used,
-             COALESCE(SUM(COALESCE(credit_limit, 0)), 0)::float AS lim
-      FROM accounts WHERE user_id = ${userId} AND type IN ('CREDIT', 'CREDIT_CARD')`;
-    const creditUsed = num(creditRow[0]?.used);
-    const creditLimit = num(creditRow[0]?.lim);
+    // Crédito: utilização (cartões ativos; percentual só sobre cartões com limite informado)
+    const credit = await getCreditSummary(userId);
+    const creditUsed = credit.usedWithLimit;
+    const creditLimit = credit.limit;
 
     // Regularidade: meses com pagamento de fatura/boleto nos últimos 3
     const regularityRow = await sql`
@@ -61,11 +59,11 @@ export async function GET(request: Request) {
     const [invRow, bankCountRow, balanceRow] = await Promise.all([
       sql`SELECT COALESCE(SUM(balance), 0)::float AS total FROM investments WHERE user_id = ${userId}`,
       sql`SELECT COUNT(DISTINCT institution_name)::int AS total FROM pluggy_items WHERE user_id = ${userId}`,
-      sql`SELECT COALESCE(SUM(balance), 0)::float AS total FROM accounts WHERE user_id = ${userId} AND type NOT IN ('CREDIT', 'CREDIT_CARD')`,
+      getActiveBalance(userId),
     ]);
     const totalInvestments = num(invRow[0]?.total);
     const bankCount = num(bankCountRow[0]?.total);
-    const totalBalance = num(balanceRow[0]?.total);
+    const totalBalance = balanceRow;
 
     // Calcular pontos
     const incomeScore = avgIncome > 5000 ? 200 : avgIncome > 3000 ? 150 : avgIncome > 1500 ? 100 : 50;
@@ -108,28 +106,19 @@ export async function GET(request: Request) {
     };
 
     // === SEÇÃO 4: Cartões de crédito por banco ===
-    const creditAccounts = await sql`
-      SELECT a.id, a.name, a.type,
-             a.balance::float AS balance,
-             COALESCE(a.credit_limit, 0)::float AS credit_limit,
-             p.institution_name
-      FROM accounts a
-      JOIN pluggy_items p ON a.item_id = p.id
-      WHERE a.user_id = ${userId}
-        AND a.type IN ('CREDIT', 'CREDIT_CARD')
-        AND COALESCE(a.credit_limit, 0) > 0
-      ORDER BY a.credit_limit DESC`;
-
-    const cardsByBank = creditAccounts.map((c) => ({
+    // Mesmo resumo do dashboard: sem cartões de conexões apagadas, sinal correto,
+    // cartões sem limite informado à parte (fora do total de limite).
+    const cardsByBank = credit.cards.map((c) => ({
       name: c.name,
-      institution: translateInstitution(c.institution_name),
-      limit: num(c.credit_limit),
-      used: Math.abs(num(c.balance)),
-      available: Math.max(num(c.credit_limit) - Math.abs(num(c.balance)), 0),
+      institution: translateInstitution(c.institution),
+      limit: c.limit ?? 0,
+      used: c.used,
+      available: c.available ?? 0,
+      limitUnknown: c.limit === null,
     }));
 
-    const totalCreditLimit = cardsByBank.reduce((s, c) => s + c.limit, 0);
-    const totalCreditUsed = cardsByBank.reduce((s, c) => s + c.used, 0);
+    const totalCreditLimit = credit.limit;
+    const totalCreditUsed = credit.used;
 
     // === SEÇÃO 5: Consultas CPF ===
     const [cpfConsultations, recentCpfCount] = await Promise.all([
@@ -151,7 +140,9 @@ export async function GET(request: Request) {
       loanCapacity,
       cardsByBank,
       totalCreditLimit, totalCreditUsed,
-      totalCreditAvailable: Math.max(totalCreditLimit - totalCreditUsed, 0),
+      totalCreditAvailable: credit.available,
+      creditPercent: credit.percent,
+      totalCreditUsedWithoutLimit: credit.usedWithoutLimit,
       loans: loans.map((l) => ({ ...l, institution_name: translateInstitution(l.institution_name) })),
       totalLoanDebt,
       cpfConsultations: cpfConsultations || [],

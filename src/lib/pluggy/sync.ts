@@ -4,6 +4,8 @@ import { assessItem, isItemGoneError, reasonMessage } from "@/lib/pluggy/status"
 import { isAlreadyUpdatingError, pluggyErrorInfo } from "@/lib/pluggy/errors";
 import { isPluggyUpdating, needsDataPull, type BankSyncState } from "@/lib/pluggy/sync-state";
 import { normalizeAmount, toBrazilDate, transactionsFrom } from "@/lib/pluggy/transactions";
+import { creditTotalsRow, getActiveBalance, getCreditSummary } from "@/lib/credit";
+import { inferCreditLimit } from "@/lib/credit-summary";
 import type { Item, Transaction as PluggyTransaction } from "pluggy-sdk";
 
 // Sincronização de dados bancários (Pluggy → banco do app).
@@ -226,13 +228,13 @@ export async function syncItem(dbItem: DbItem, userId: string, opts: { pluggy?: 
 // Recalcula o resumo do dashboard e a foto do mês. Chamar depois de qualquer mudança nos dados.
 export async function refreshUserAggregates(userId: string, log: LogFn = noop) {
   try {
-    const [balRow, crRow, invRow, bnkRow] = await Promise.all([
-      sql`SELECT COALESCE(SUM(balance),0)::float AS v FROM accounts WHERE user_id = ${userId} AND type NOT IN ('CREDIT','CREDIT_CARD')`,
-      sql`SELECT COALESCE(SUM(ABS(balance)),0)::float AS used, COALESCE(SUM(COALESCE(credit_limit,0)),0)::float AS lim FROM accounts WHERE user_id = ${userId} AND type IN ('CREDIT','CREDIT_CARD')`,
+    const [tb, credit, invRow, bnkRow] = await Promise.all([
+      getActiveBalance(userId),
+      getCreditSummary(userId),
       sql`SELECT COALESCE(SUM(balance),0)::float AS v FROM investments WHERE user_id = ${userId}`,
-      sql`SELECT COUNT(*)::int AS v FROM pluggy_items WHERE user_id = ${userId}`,
+      sql`SELECT COUNT(*)::int AS v FROM pluggy_items WHERE user_id = ${userId} AND status <> 'DELETED'`,
     ]);
-    const tb = num(balRow[0]?.v), tcu = num(crRow[0]?.used), tcl = num(crRow[0]?.lim), ti = num(invRow[0]?.v), cb = num(bnkRow[0]?.v);
+    const tcu = credit.used, tcl = credit.limit, ti = num(invRow[0]?.v), cb = num(bnkRow[0]?.v);
     const cacheData = { totalBalance: tb, totalCreditUsed: tcu, totalCreditLimit: tcl, totalInvested: ti, netBalance: tb + ti - tcu, connectedBanks: cb };
     await sql`INSERT INTO dashboard_cache (user_id, data, updated_at) VALUES (${userId}, ${JSON.stringify(cacheData)}::jsonb, NOW())
       ON CONFLICT (user_id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`;
@@ -261,7 +263,7 @@ async function syncAccounts(pluggy: Pluggy, dbItem: DbItem, institutionName: str
       const [upserted] = await sql`
         INSERT INTO accounts (item_id, pluggy_account_id, name, type, balance, credit_limit, currency, user_id, updated_at)
         VALUES (${dbItem.id}::uuid, ${account.id}, ${account.name}, ${account.subtype || account.type},
-                ${account.balance}, ${account.creditData?.creditLimit || 0}, ${account.currencyCode}, ${userId}, now())
+                ${account.balance}, ${inferCreditLimit(account.creditData, account.balance)}, ${account.currencyCode}, ${userId}, now())
         ON CONFLICT (pluggy_account_id) DO UPDATE SET
           name = EXCLUDED.name, type = EXCLUDED.type, balance = EXCLUDED.balance,
           credit_limit = EXCLUDED.credit_limit, currency = EXCLUDED.currency, user_id = EXCLUDED.user_id, updated_at = now()
@@ -394,8 +396,8 @@ async function saveSnapshot(userId: string) {
   const [incRow, expRow, balRow, crRow, invRow, catRows] = await Promise.all([
     sql`SELECT COALESCE(SUM(amount), 0)::float AS v FROM transactions WHERE user_id = ${userId} AND amount > 0 AND date >= DATE_TRUNC('month', NOW())`,
     sql`SELECT COALESCE(SUM(ABS(amount)), 0)::float AS v FROM transactions WHERE user_id = ${userId} AND amount < 0 AND date >= DATE_TRUNC('month', NOW())`,
-    sql`SELECT COALESCE(SUM(balance), 0)::float AS v FROM accounts WHERE user_id = ${userId} AND type NOT IN ('CREDIT','CREDIT_CARD')`,
-    sql`SELECT COALESCE(SUM(ABS(balance)), 0)::float AS u, COALESCE(SUM(COALESCE(credit_limit,0)),0)::float AS l FROM accounts WHERE user_id = ${userId} AND type IN ('CREDIT','CREDIT_CARD')`,
+    getActiveBalance(userId).then((v) => [{ v }]),
+    creditTotalsRow(userId),
     sql`SELECT COALESCE(SUM(i.balance), 0)::float AS v FROM investments i JOIN pluggy_items pi ON i.item_id = pi.id WHERE pi.user_id = ${userId}`,
     sql`SELECT COALESCE(category,'Outros') AS cat, SUM(ABS(amount))::float AS t FROM transactions WHERE user_id = ${userId} AND amount < 0 AND date >= DATE_TRUNC('month', NOW()) GROUP BY cat ORDER BY t DESC LIMIT 10`,
   ]);
@@ -404,6 +406,6 @@ async function saveSnapshot(userId: string) {
   const score = ratio < 0.5 ? 9 : ratio < 0.7 ? 7 : ratio < 0.85 ? 5 : ratio <= 1 ? 3 : 1;
   const cats = Object.fromEntries(catRows.map((c) => [String(c.cat), num(c.t)]));
   await sql`INSERT INTO financial_snapshots (user_id, month, receita, gastos, saldo, credito_usado, credito_limite, investido, score_saude, gastos_por_categoria)
-    VALUES (${userId}, ${month}, ${rec}, ${gas}, ${num(balRow[0]?.v)}, ${num(crRow[0]?.u)}, ${num(crRow[0]?.l)}, ${num(invRow[0]?.v)}, ${score}, ${JSON.stringify(cats)}::jsonb)
+    VALUES (${userId}, ${month}, ${rec}, ${gas}, ${num(balRow[0]?.v)}, ${num(crRow[0]?.used)}, ${num(crRow[0]?.lim)}, ${num(invRow[0]?.v)}, ${score}, ${JSON.stringify(cats)}::jsonb)
     ON CONFLICT (user_id, month) DO UPDATE SET receita=EXCLUDED.receita, gastos=EXCLUDED.gastos, saldo=EXCLUDED.saldo, credito_usado=EXCLUDED.credito_usado, credito_limite=EXCLUDED.credito_limite, investido=EXCLUDED.investido, score_saude=EXCLUDED.score_saude, gastos_por_categoria=EXCLUDED.gastos_por_categoria, created_at=NOW()`;
 }

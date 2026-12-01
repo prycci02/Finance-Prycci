@@ -36,6 +36,11 @@ interface DashboardData {
   totalBalance: number;
   totalCreditUsed: number;
   totalCreditLimit: number;
+  creditPercent?: number | null;
+  creditUsedWithLimit?: number;
+  creditAvailable?: number;
+  creditUsedWithoutLimit?: number;
+  cardsWithoutLimit?: { name: string; institution: string; used: number }[];
   totalInvested: number;
   investmentCount: number;
   netBalance: number;
@@ -97,8 +102,11 @@ export default function DashboardPage() {
   const totalBalance = data?.totalBalance ?? 0;
   const totalCreditUsed = data?.totalCreditUsed ?? 0;
   const totalCreditLimit = data?.totalCreditLimit ?? 0;
-  const totalCreditAvailable = Math.max(totalCreditLimit - totalCreditUsed, 0);
-  const creditPercent = calcPercentage(totalCreditUsed, totalCreditLimit);
+  // Percentual só dos cartões com limite informado (o servidor calcula; ver lib/credit-summary)
+  const totalCreditAvailable = data?.creditAvailable ?? Math.max(totalCreditLimit - totalCreditUsed, 0);
+  const creditPercent = data?.creditPercent ?? calcPercentage(data?.creditUsedWithLimit ?? totalCreditUsed, totalCreditLimit);
+  const creditWithoutLimit = data?.creditUsedWithoutLimit ?? 0;
+  const cardsWithoutLimit = data?.cardsWithoutLimit ?? [];
   const totalInvested = data?.totalInvested ?? 0;
   const investmentCount = data?.investmentCount ?? 0;
 
@@ -163,12 +171,26 @@ export default function DashboardPage() {
               </CardHeader>
               <CardContent>
                 <div className="text-2xl font-bold text-white">{formatCurrency(totalCreditUsed)}</div>
-                <p className="mt-1 text-xs text-slate-500">de {formatCurrency(totalCreditLimit)} limite</p>
-                <Progress value={creditPercent} className={`mt-3 h-2 ${creditPercent > 70 ? "[&>div]:bg-red-500" : creditPercent > 50 ? "[&>div]:bg-yellow-500" : "[&>div]:bg-emerald-500"}`} />
-                <div className="mt-1 flex items-center justify-between">
-                  <p className={`text-xs ${creditPercent > 70 ? "text-red-400" : "text-slate-500"}`}>{creditPercent}% utilizado</p>
-                  <p className="text-xs text-emerald-400">{formatCurrency(totalCreditAvailable)} disponível</p>
-                </div>
+                <p className="mt-1 text-xs text-slate-500">
+                  {totalCreditLimit > 0 ? <>de {formatCurrency(totalCreditLimit)} limite</> : "Limite não informado pelo banco"}
+                </p>
+                {totalCreditLimit > 0 && (
+                  <>
+                    <Progress value={Math.min(creditPercent, 100)} className={`mt-3 h-2 ${creditPercent > 70 ? "[&>div]:bg-red-500" : creditPercent > 50 ? "[&>div]:bg-yellow-500" : "[&>div]:bg-emerald-500"}`} />
+                    <div className="mt-1 flex items-center justify-between">
+                      <p className={`text-xs ${creditPercent > 70 ? "text-red-400" : "text-slate-500"}`}>
+                        {creditPercent}% utilizado{creditPercent > 100 ? " (acima do limite)" : ""}
+                      </p>
+                      <p className="text-xs text-emerald-400">{formatCurrency(totalCreditAvailable)} disponível</p>
+                    </div>
+                  </>
+                )}
+                {creditWithoutLimit > 0 && (
+                  <p className="mt-1 text-xs text-slate-500" title={cardsWithoutLimit.map((c) => `${c.institution}: ${formatCurrency(c.used)}`).join("\n")}>
+                    Inclui {formatCurrency(creditWithoutLimit)} em {cardsWithoutLimit.length === 1 ? "cartão" : "cartões"} sem limite informado
+                    ({cardsWithoutLimit.map((c) => c.institution).join(", ")}) — fora do percentual.
+                  </p>
+                )}
               </CardContent>
             </Card>
 
