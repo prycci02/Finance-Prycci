@@ -43,6 +43,8 @@ export interface MpPreapproval {
   payer_id?: number;
   init_point?: string;
   next_payment_date?: string;
+  last_modified?: string;
+  date_created?: string;
   auto_recurring?: { transaction_amount?: number; currency_id?: string };
   reason?: string;
 }
@@ -98,6 +100,16 @@ export const cancelPreapproval = (id: string) =>
 
 export const getAuthorizedPayment = (id: string) =>
   mp<MpAuthorizedPayment>("GET", `/authorized_payments/${encodeURIComponent(id)}`);
+
+/** Pagamentos (cobranças) de uma assinatura, do mais novo para o mais antigo. */
+export async function listAuthorizedPayments(preapprovalId: string): Promise<MpAuthorizedPayment[]> {
+  const d = await mp<{ results?: MpAuthorizedPayment[] }>(
+    "GET",
+    `/authorized_payments/search?preapproval_id=${encodeURIComponent(preapprovalId)}`
+  );
+  const time = (a: MpAuthorizedPayment) => new Date(a.last_modified || a.date_created || 0).getTime();
+  return (d.results ?? []).sort((a, b) => time(b) - time(a));
+}
 
 export const getPayment = (id: string) => mp<MpPayment>("GET", `/v1/payments/${encodeURIComponent(id)}`);
 

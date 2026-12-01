@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
 import { getUserPlan } from "@/lib/plan-guard";
+import { reconcileUser } from "@/lib/billing/subscriptions";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,11 @@ export async function GET(request: Request) {
       INSERT INTO user_plans (user_id, plan, status)
       VALUES (${userId}, 'free', 'active')
       ON CONFLICT (user_id) DO NOTHING`;
+
+    // Se um aviso do Mercado Pago não chegou, relê lá (falha aqui não impede de responder)
+    await reconcileUser(userId).catch((e) =>
+      console.error("[api/user/plan] reconcile:", e instanceof Error ? e.message : e)
+    );
 
     const p = await getUserPlan(userId);
     return NextResponse.json({ plan: p.plan, status: p.status, role: p.role });

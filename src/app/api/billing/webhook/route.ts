@@ -42,20 +42,18 @@ export async function POST(request: Request) {
   if (seen?.processed_at) return NextResponse.json({ ok: true, duplicate: true });
 
   try {
+    // O aviso é só um gatilho: syncPreapproval relê tudo na API do Mercado Pago
     if (type === "subscription_preapproval") {
       await syncPreapproval(resourceId);
     } else if (type === "subscription_authorized_payment") {
       const ap = await getAuthorizedPayment(resourceId);
-      await syncPreapproval(ap.preapproval_id, {
-        status: ap.payment?.status,
-        at: ap.last_modified || ap.date_created,
-      });
+      await syncPreapproval(ap.preapproval_id);
     } else if (type === "payment") {
       const p = await getPayment(resourceId);
       const subId =
         (p.metadata?.preapproval_id as string | undefined) ||
         p.point_of_interaction?.transaction_data?.subscription_id;
-      if (subId) await syncPreapproval(subId, { status: p.status, at: p.date_approved });
+      if (subId) await syncPreapproval(subId);
     }
     // outros tipos: só registrados
 

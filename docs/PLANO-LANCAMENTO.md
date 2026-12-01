@@ -59,7 +59,10 @@ um usuário Free consegue usar IA, simulador e conectar bancos ilimitados chaman
 - [x] Este endpoint precisa ficar fora da exigência de login do `middleware.ts`, mas protegido pela validação do provedor.
 - [x] Tela Perfil: mostrar plano, status, próxima cobrança e botão "Gerenciar assinatura" / "Cancelar".
 - [x] Página `/pricing`: botões levam ao checkout real; depois do pagamento, voltar para `/perfil?upgrade=success`.
-- [ ] Testar o fluxo inteiro no modo de teste (sandbox) do provedor antes de ligar o modo real. _(aguardando as credenciais de teste do Mercado Pago)_
+- [x] Testar o fluxo inteiro no modo de teste (sandbox) do provedor antes de ligar o modo real. _(01/12/2026: pagamento de teste de R$ 97 aprovado e conta de teste virou Pro. Nenhum aviso (webhook) do Mercado Pago chegou ao app nesse teste; o plano foi ativado pela conferência direta na API — ver item abaixo.)_
+- [x] Robustez: o estado da assinatura é sempre lido na API do Mercado Pago (o aviso é só gatilho); vale a assinatura autorizada **mais recente**; cancelar assinaturas antigas nunca rebaixa a ativa; avisos fora de ordem são ignorados (`provider_updated_at`, migration 020); ao abrir o app/Perfil, assinaturas pendentes/ativas são reconferidas no Mercado Pago.
+- [ ] Confirmar a entrega dos webhooks no painel do Mercado Pago (Webhooks → histórico de notificações): URL, eventos e modo (teste/produção). Repetir um pagamento de teste e ver o aviso registrado em `billing_events`.
+- [ ] Antes de ligar o modo real: trocar para as credenciais de produção, configurar o webhook do modo produção e remover `MP_MODE`/`MP_TEST_PAYER_EMAIL` da Vercel.
 
 ## Fase 3 — Dados bancários (Open Finance)
 

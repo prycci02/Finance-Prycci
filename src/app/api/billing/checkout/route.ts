@@ -2,8 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
 import sql from "@/lib/db";
 import { PLANS } from "@/lib/plans";
-import { cancelPreapproval, createPreapproval, isTestMode } from "@/lib/billing/mercadopago";
-import { buildExternalReference } from "@/lib/billing/subscriptions";
+import { createPreapproval, isTestMode } from "@/lib/billing/mercadopago";
+import { buildExternalReference, cancelIfStillPending } from "@/lib/billing/subscriptions";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +17,20 @@ export async function POST(request: Request) {
     const { plan } = (await request.json().catch(() => ({}))) as { plan?: string };
     if (plan !== "pro" && plan !== "business") {
       return NextResponse.json({ error: "Plano inválido" }, { status: 400 });
+    }
+
+    // Antes de tudo, confere no Mercado Pago as assinaturas pendentes deste usuário:
+    // se alguma já foi paga (aviso atrasado), ela é sincronizada — nunca cancelada.
+    // As que continuam sem pagamento são canceladas para não acumular.
+    const pendings = await sql`
+      SELECT provider_subscription_id FROM subscriptions
+      WHERE user_id = ${userId} AND status = 'pending'`;
+    for (const s of pendings) {
+      try {
+        await cancelIfStillPending(s.provider_subscription_id);
+      } catch (e) {
+        console.warn("[billing/checkout] pendente não verificada", s.provider_subscription_id, e instanceof Error ? e.message : e);
+      }
     }
 
     const [active] = await sql`
@@ -34,20 +48,6 @@ export async function POST(request: Request) {
     // No modo de teste o pagador precisa ser um "usuário de teste" do Mercado Pago
     const testPayer = (process.env.MP_TEST_PAYER_EMAIL || "").trim();
     const payerEmail = isTestMode() && testPayer ? testPayer : user.email;
-
-    // Cliques anteriores que não foram pagos: cancela para não acumular pendências no Mercado Pago
-    const stale = await sql`
-      SELECT provider_subscription_id FROM subscriptions
-      WHERE user_id = ${userId} AND status = 'pending'`;
-    for (const s of stale) {
-      try {
-        await cancelPreapproval(s.provider_subscription_id);
-      } catch (e) {
-        console.warn("[billing/checkout] não cancelou pendente", s.provider_subscription_id, e instanceof Error ? e.message : e);
-      }
-      await sql`UPDATE subscriptions SET status = 'cancelled', cancelled_at = now(), updated_at = now()
-                WHERE provider_subscription_id = ${s.provider_subscription_id} AND status = 'pending'`;
-    }
 
     const appUrl = (process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
     const info = PLANS[plan];
