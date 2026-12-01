@@ -61,7 +61,7 @@ export async function requirePlan(userId: string, feature: BooleanFeature): Prom
 export async function requireBankSlot(userId: string): Promise<NextResponse | null> {
   const p = await getUserPlan(userId);
   if (p.limits.maxBanks === Infinity) return null;
-  const [row] = await sql`SELECT COUNT(*)::int AS count FROM pluggy_items WHERE user_id = ${userId}`;
+  const [row] = await sql`SELECT COUNT(*)::int AS count FROM pluggy_items WHERE user_id = ${userId} AND source = 'pluggy'`;
   if ((row?.count ?? 0) < p.limits.maxBanks) return null;
   return NextResponse.json(
     {

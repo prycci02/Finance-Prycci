@@ -10,9 +10,15 @@ export async function middleware(request: NextRequest) {
     return NextResponse.next();
   }
 
-  // Exceção única: avisos do Mercado Pago não têm login de usuário.
-  // A própria rota valida a assinatura (x-signature) e recusa avisos falsos.
-  if (pathname === "/api/billing/webhook") {
+  // Exceções: chamadas de fora do app, sem login de usuário. Cada rota valida o próprio segredo:
+  // - /api/billing/webhook  → assinatura x-signature do Mercado Pago
+  // - /api/pluggy/webhook   → cabeçalho x-prycci-webhook-secret (PLUGGY_WEBHOOK_SECRET)
+  // - /api/cron/sync-banks  → Authorization: Bearer CRON_SECRET (Vercel Cron)
+  if (
+    pathname === "/api/billing/webhook" ||
+    pathname === "/api/pluggy/webhook" ||
+    pathname === "/api/cron/sync-banks"
+  ) {
     return NextResponse.next();
   }
 

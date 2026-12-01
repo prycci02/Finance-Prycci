@@ -9,6 +9,7 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { apiFetch } from "@/lib/api-client";
 import { useDateRange } from "@/contexts/date-range-context";
 import { BankAvatar } from "@/components/bank-avatar";
+import { BankConnections } from "@/components/bancos/bank-connections";
 import {
   Landmark,
   ChevronLeft,
@@ -110,6 +111,9 @@ export default function ContasPage() {
         <h1 className="text-2xl font-bold text-white">Contas</h1>
         <p className="text-sm text-slate-400">Suas contas bancárias e extrato</p>
       </div>
+
+      {/* Bancos conectados: status, última sincronização, reconectar e importar extrato */}
+      <BankConnections />
 
       {/* Filtros */}
       <div className="flex items-center gap-2">

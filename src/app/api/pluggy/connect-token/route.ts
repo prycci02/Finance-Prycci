@@ -19,7 +19,7 @@ export async function POST(request: Request) {
     // Reconectar/atualizar um banco: só se o item pertencer ao usuário logado
     if (itemId) {
       const [owned] = await sql`
-        SELECT 1 FROM pluggy_items WHERE item_id = ${itemId} AND user_id = ${userId}
+        SELECT 1 FROM pluggy_items WHERE item_id = ${itemId} AND user_id = ${userId} AND source = 'pluggy'
       `;
       if (!owned) {
         return NextResponse.json({ error: "Este item não pertence a você" }, { status: 403 });
@@ -31,7 +31,8 @@ export async function POST(request: Request) {
     }
 
     const client = createPluggyClient();
-    const { accessToken } = await client.createConnectToken(itemId || undefined);
+    // clientUserId: a Pluggy devolve esse id nos avisos (webhooks), ligando o banco ao usuário
+    const { accessToken } = await client.createConnectToken(itemId || undefined, { clientUserId: userId });
 
     return NextResponse.json({ accessToken });
   } catch (error) {

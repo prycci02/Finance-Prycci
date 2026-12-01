@@ -302,7 +302,12 @@ function BankChip({ bank }: { bank: BankData }) {
     <div className="flex items-center gap-2 rounded-full border border-slate-800 bg-slate-900 px-3 py-1.5">
       <BankAvatar bankName={bank.name} size={24} />
       <span className="text-sm font-medium text-white">{bank.name}</span>
-      <div className={`h-2 w-2 rounded-full ${bank.status === "UPDATED" ? "bg-emerald-400" : "bg-yellow-400"}`} />
+      <div
+        title={{ UPDATED: "Atualizado", RECONNECT: "Precisa reconectar", MANUAL: "Extrato importado" }[bank.status] ?? "Pendente"}
+        className={`h-2 w-2 rounded-full ${
+          { UPDATED: "bg-emerald-400", RECONNECT: "bg-red-500", MANUAL: "bg-slate-500" }[bank.status] ?? "bg-yellow-400"
+        }`}
+      />
     </div>
   );
 }

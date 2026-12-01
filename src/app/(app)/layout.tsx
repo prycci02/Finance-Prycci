@@ -2,6 +2,7 @@
 
 import { Sidebar } from "@/components/layout/sidebar";
 import { Header } from "@/components/layout/header";
+import { ReconnectBanner } from "@/components/bancos/reconnect-banner";
 import { DateRangeProvider } from "@/contexts/date-range-context";
 import { useAuth } from "@/components/providers/session-provider";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -38,6 +39,7 @@ export default function AppLayout({
         <Sidebar />
         <div className="lg:pl-64">
           <Header />
+          <ReconnectBanner />
           <main className="p-4 md:p-6">{children}</main>
         </div>
       </div>

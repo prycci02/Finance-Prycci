@@ -64,9 +64,15 @@ export function Header() {
 
       const msg = String(syncResult.data.message || "Dados atualizados.");
       const itemErrors = syncResult.data.itemErrors as Array<{ itemId: string; error: string }> | undefined;
+      const reconnect = syncResult.data.needsReconnect as Array<{ institution: string }> | undefined;
       toast({
-        title: itemErrors?.length ? "Sincronização parcial" : `Dados atualizados • ${now}`,
-        description: itemErrors?.length ? `${msg} (${itemErrors.length} erro(s))` : msg,
+        title: reconnect?.length
+          ? "Banco precisa ser reconectado"
+          : itemErrors?.length ? "Sincronização parcial" : `Dados atualizados • ${now}`,
+        description: reconnect?.length
+          ? `${reconnect.map((r) => r.institution).join(", ")}: abra Contas e clique em Reconectar.`
+          : itemErrors?.length ? `${msg} (${itemErrors.length} erro(s))` : msg,
+        variant: reconnect?.length ? "destructive" : undefined,
       });
 
       window.location.reload();

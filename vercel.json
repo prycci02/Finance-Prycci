@@ -5,5 +5,8 @@
     "src/app/api/**/*.ts": {
       "maxDuration": 60
     }
-  }
+  },
+  "crons": [
+    { "path": "/api/cron/sync-banks", "schedule": "0 9 * * *" }
+  ]
 }

@@ -11,7 +11,7 @@ export async function GET(request: Request) {
     const { userId } = auth;
 
     const [row] = await sql`
-      SELECT COUNT(*)::int AS count FROM pluggy_items WHERE user_id = ${userId}`;
+      SELECT COUNT(*)::int AS count FROM pluggy_items WHERE user_id = ${userId} AND source = 'pluggy'`;
 
     return NextResponse.json({ count: row?.count ?? 0 });
   } catch {

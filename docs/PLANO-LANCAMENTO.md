@@ -70,9 +70,13 @@ um usuário Free consegue usar IA, simulador e conectar bancos ilimitados chaman
 
 - [ ] Remover o tratamento especial de "MeuPluggy" do código quando o plano comercial estiver ativo (ou manter só para a conta do dono).
 - [ ] Sincronização automática diária: rota protegida por segredo (`CRON_SECRET`) + Vercel Cron, sincronizando todos os usuários ativos em lotes (respeitando o limite de 60s por função).
+  _(01/12/2026: código pronto — `api/cron/sync-banks`, todo dia 06:00 (Brasília). Pega primeiro os bancos mais desatualizados e para aos ~45 s; o resto fica para a próxima execução. Na Vercel Hobby o cron roda 1x/dia; com muitos usuários, no Pro dá para rodar de hora em hora. **Falta:** aplicar a migration 021, criar `CRON_SECRET` na Vercel e testar com o MeuPluggy.)_
 - [ ] Receber webhooks da Pluggy (item atualizado, erro de login, consentimento expirado) e avisar o usuário para reconectar o banco.
+  _(01/12/2026: código pronto — `api/pluggy/webhook` com cabeçalho secreto (`PLUGGY_WEBHOOK_SECRET`), o status é sempre conferido na API da Pluggy, eventos repetidos são ignorados. Faixa vermelha no topo do app quando um banco precisa reconectar. **Falta:** cadastrar os webhooks com `node scripts/pluggy-webhooks.mjs register https://<domínio>/api/pluggy/webhook` e testar.)_
 - [ ] Mostrar na tela, por banco: data da última sincronização e status (ok / precisa reconectar).
+  _(01/12/2026: card "Bancos e extratos" na página Contas, com botão Reconectar; bolinha de status no Dashboard. Falta testar com dados reais.)_
 - [ ] Reserva: importação de extrato OFX/CSV (para quem não quer ou não consegue conectar o banco).
+  _(01/12/2026: código pronto — prévia antes de importar, reimportar não duplica, OFX reconhece a conta automaticamente. Contas importadas não contam no limite de bancos do plano. Leitores testados com 10 casos (Nubank, Inter, Itaú, OFX 1.x e 2.x). Falta testar no app depois da migration 021.)_
 
 ## Fase 4 — LGPD e confiança
 

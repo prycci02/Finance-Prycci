@@ -44,7 +44,7 @@ export async function GET(request: Request) {
       sql`SELECT COALESCE(SUM(ABS(balance)), 0)::float AS used, COALESCE(SUM(COALESCE(credit_limit, 0)), 0)::float AS lim FROM accounts WHERE user_id = ${userId} AND type IN ('CREDIT','CREDIT_CARD')`,
       sql`SELECT COALESCE(SUM(balance), 0)::float AS total, COUNT(*)::int AS count FROM investments WHERE user_id = ${userId}`,
       // Bancos: pega institution_name + primeiro account name para resolver MeuPluggy
-      sql`SELECT pi.institution_name, pi.status,
+      sql`SELECT pi.institution_name, pi.status, pi.source, pi.needs_reconnect,
             (SELECT a.name FROM accounts a WHERE a.item_id = pi.id LIMIT 1) AS first_account_name
           FROM pluggy_items pi WHERE pi.user_id = ${userId}`,
       sql`SELECT COALESCE(SUM(amount), 0)::float AS total FROM transactions WHERE user_id = ${userId} AND amount > 0 AND date >= ${start} AND date <= ${end}`,
@@ -70,16 +70,16 @@ export async function GET(request: Request) {
     const periodExpenses = num(expensesRow[0]?.total);
 
     // Deduplica bancos por nome resolvido
-    const bankMap = new Map<string, boolean>();
+    const bankMap = new Map<string, string>();
     for (const b of banksRows) {
       const name = resolveBankName(b.institution_name, b.first_account_name);
-      const wasActive = bankMap.get(name) || false;
-      bankMap.set(name, wasActive || b.status === "UPDATED");
+      // Prioridade do status mostrado: precisa reconectar > ok > importado > pendente
+      const rank = (s: string) => ({ RECONNECT: 3, UPDATED: 2, MANUAL: 1, PENDING: 0 }[s] ?? 0);
+      const st = b.needs_reconnect ? "RECONNECT" : b.source === "manual" ? "MANUAL" : b.status === "UPDATED" ? "UPDATED" : "PENDING";
+      const prev = bankMap.get(name);
+      bankMap.set(name, prev && rank(prev) >= rank(st) ? prev : st);
     }
-    const banks = Array.from(bankMap.entries()).map(([name, ativo]) => ({
-      name,
-      status: ativo ? "UPDATED" : "PENDING",
-    }));
+    const banks = Array.from(bankMap.entries()).map(([name, status]) => ({ name, status }));
 
     // Novo usuário sem bancos → orientar a adicionar
     const needsSync = banks.length === 0;
