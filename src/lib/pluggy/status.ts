@@ -75,9 +75,14 @@ export function assessItem(item: Pick<Item, "status" | "executionStatus" | "erro
   return { status, needsReconnect: false, reason: null, message: null };
 }
 
-// Erro da API da Pluggy dizendo que o item não existe mais (foi apagado)
+// Erro da API da Pluggy dizendo que o item não existe mais (foi apagado).
+//
+// O SDK da Pluggy devolve dois tipos de erro:
+//  - resposta da API (objeto JSON, ex.: { code: 404, message: "Item not found" }) → pode ser "item apagado";
+//  - Error (falha de rede ou das CHAVES, ex.: trial expirado, chave errada) → nunca é "item apagado".
+// Sem essa separação, chaves recusadas marcariam todos os bancos de todos os usuários como removidos.
 export function isItemGoneError(err: unknown): boolean {
-  const e = err as { status?: number; code?: number; message?: string } | null;
-  const status = e?.status ?? e?.code;
-  return status === 404 || /\b404\b|not found/i.test(String(e?.message ?? ""));
+  if (!err || typeof err !== "object" || err instanceof Error) return false;
+  const e = err as { status?: unknown; code?: unknown };
+  return Number(e.status ?? e.code) === 404;
 }

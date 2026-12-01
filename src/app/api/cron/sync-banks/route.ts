@@ -1,4 +1,4 @@
-import { createPluggyClient } from "@/lib/pluggy/client";
+import { checkPluggyCredentials, createPluggyClient } from "@/lib/pluggy/client";
 import { refreshItemStatus, refreshUserAggregates, syncItem, type DbItem } from "@/lib/pluggy/sync";
 import { secretMatches } from "@/lib/secret";
 import sql from "@/lib/db";
@@ -37,8 +37,11 @@ export async function GET(request: Request) {
       FROM pluggy_items
       WHERE source = 'pluggy' AND user_id IS NOT NULL
         AND (last_synced_at IS NULL OR last_synced_at < ${staleBefore})
-        AND (status_checked_at IS NULL OR status_checked_at < ${staleBefore})
-      ORDER BY GREATEST(COALESCE(last_synced_at, 'epoch'), COALESCE(status_checked_at, 'epoch')) ASC
+        -- Esperando o usuário reconectar e já conferido há pouco: não adianta tentar de novo.
+        -- (Os demais entram mesmo com status recém-conferido: o aviso item/updated da Pluggy
+        --  só confere o status; os dados novos são puxados aqui.)
+        AND NOT (needs_reconnect AND status_checked_at IS NOT NULL AND status_checked_at >= ${staleBefore})
+      ORDER BY COALESCE(last_synced_at, 'epoch') ASC
       LIMIT ${QUEUE_LIMIT}`;
 
     // Agrupa por usuário, mantendo a ordem (quem está mais desatualizado vem primeiro)
@@ -51,6 +54,14 @@ export async function GET(request: Request) {
     const users = Array.from(byUser.entries());
 
     const pluggy = createPluggyClient();
+    if (users.length > 0) {
+      // Chaves recusadas (ex.: conta/trial da Pluggy expirado): para tudo aqui, sem tocar no status dos bancos
+      const cred = await checkPluggyCredentials(pluggy);
+      if (!cred.ok) {
+        console.error("[cron sync-banks] ERRO:", cred.error);
+        return Response.json({ error: cred.error, usersInQueue: users.length }, { status: 502 });
+      }
+    }
     const summary = { usersInQueue: users.length, usersDone: 0, itemsOk: 0, itemsFailed: 0, needsReconnect: 0, skippedForTime: 0 };
     let next = 0;
 

@@ -159,7 +159,7 @@ function splitCsvLine(line: string, delim: string): string[] {
       if (c === '"' && line[i + 1] === '"') { cur += '"'; i++; }
       else if (c === '"') quoted = false;
       else cur += c;
-    } else if (c === '"') quoted = true;
+    } else if (c === '"' && cur.trim() === "") { quoted = true; cur = ""; } // aspas só abrem no início do campo
     else if (c === delim) { out.push(cur); cur = ""; }
     else cur += c;
   }
