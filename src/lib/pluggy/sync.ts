@@ -3,6 +3,7 @@ import { createPluggyClient } from "@/lib/pluggy/client";
 import { assessItem, isItemGoneError, reasonMessage } from "@/lib/pluggy/status";
 import { isAlreadyUpdatingError, pluggyErrorInfo } from "@/lib/pluggy/errors";
 import { isPluggyUpdating, needsDataPull, type BankSyncState } from "@/lib/pluggy/sync-state";
+import { normalizeAmount, toBrazilDate, transactionsFrom } from "@/lib/pluggy/transactions";
 import type { Item, Transaction as PluggyTransaction } from "pluggy-sdk";
 
 // Sincronização de dados bancários (Pluggy → banco do app).
@@ -21,6 +22,7 @@ export interface DbItem {
   id: string;
   item_id: string;
   institution_name: string;
+  last_synced_at?: Date | string | null;
 }
 
 export interface ItemSyncResult {
@@ -125,7 +127,7 @@ export async function triggerItemUpdate(dbItem: DbItem, pluggy: Pluggy = createP
 // Passo 2 (chamada curta, um banco): se a Pluggy ainda está coletando → "syncing";
 // se terminou e tem dados novos → puxa e grava; devolve o estado final.
 export async function checkAndPullItem(
-  dbItem: DbItem & { last_synced_at?: string | Date | null },
+  dbItem: DbItem,
   userId: string,
   opts: { pluggy?: Pluggy; force?: boolean; log?: LogFn } = {},
 ): Promise<BankSyncResult> {
@@ -291,21 +293,40 @@ async function syncTransactions(pluggy: Pluggy, dbItem: DbItem, userId: string, 
     SELECT id, pluggy_account_id, type FROM accounts WHERE item_id = ${dbItem.id}::uuid`;
   if (!dbAccounts.length) return 0;
 
-  const from = new Date(Date.now() - 30 * 86400000).toISOString().split("T")[0];
+  const from = transactionsFrom(dbItem.last_synced_at);
+  const errors: string[] = [];
 
   for (const acct of dbAccounts) {
     try {
-      const txs = await pluggy.fetchAllTransactions(acct.pluggy_account_id, { dateFrom: from });
-      log(`  ${txs.length} tx (${acct.type})`);
-      for (const tx of txs as PluggyTransaction[]) {
-        const txDate = typeof tx.date === "string" ? tx.date : new Date(tx.date).toISOString().split("T")[0];
-        await sql`INSERT INTO transactions (account_id, pluggy_transaction_id, description, amount, date, category, type, user_id)
-          VALUES (${acct.id}::uuid, ${tx.id}, ${tx.description}, ${tx.amount}, ${txDate}, ${tx.category || null}, ${tx.type}, ${userId})
-          ON CONFLICT (pluggy_transaction_id) DO UPDATE SET description = EXCLUDED.description, amount = EXCLUDED.amount, date = EXCLUDED.date, category = EXCLUDED.category, type = EXCLUDED.type, user_id = EXCLUDED.user_id`;
+      // GET /v2/transactions (cursor). O GET /transactions antigo responde 410 ENDPOINT_DEPRECATED.
+      const txs = (await pluggy.fetchAllTransactions(acct.pluggy_account_id, { dateFrom: from })) as PluggyTransaction[];
+      log(`  ${txs.length} tx (${acct.type}) desde ${from}`);
+      const rows = txs.map((tx) => ({
+        account_id: acct.id,
+        pluggy_transaction_id: tx.id,
+        description: tx.description,
+        amount: normalizeAmount(tx.amount, tx.type),
+        date: toBrazilDate(tx.date),
+        category: tx.category || null,
+        type: tx.type,
+        user_id: userId,
+      }));
+      // Grava em lotes (uma ida ao banco por lote, não uma por transação)
+      for (let i = 0; i < rows.length; i += 500) {
+        await sql`INSERT INTO transactions ${sql(rows.slice(i, i + 500), "account_id", "pluggy_transaction_id", "description", "amount", "date", "category", "type", "user_id")}
+          ON CONFLICT (pluggy_transaction_id) DO UPDATE SET description = EXCLUDED.description, amount = EXCLUDED.amount,
+            date = EXCLUDED.date, category = EXCLUDED.category, type = EXCLUDED.type, user_id = EXCLUDED.user_id`;
       }
-      count += txs.length;
-    } catch (e) { log(`  Erro tx: ${e instanceof Error ? e.message : String(e)}`); }
+      count += rows.length;
+    } catch (e) {
+      const msg = pluggyErrorInfo(e).message;
+      log(`  Erro tx: ${msg}`);
+      errors.push(msg);
+    }
   }
+  // Antes o erro era só registrado no log e o banco aparecia como "atualizado" sem nenhuma
+  // transação nova. Agora a falha vira "erro" na tela (as contas já gravadas continuam).
+  if (errors.length) throw new Error(`Falha ao buscar transações: ${errors[0]}`);
   return count;
 }
 

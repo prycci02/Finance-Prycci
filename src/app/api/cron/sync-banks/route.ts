@@ -33,13 +33,13 @@ export async function GET(request: Request) {
 
   try {
     const queue = await sql<QueueRow[]>`
-      SELECT id, item_id, institution_name, user_id, needs_reconnect
+      SELECT id, item_id, institution_name, user_id, needs_reconnect, last_synced_at
       FROM pluggy_items
       WHERE source = 'pluggy' AND user_id IS NOT NULL
         AND (last_synced_at IS NULL OR last_synced_at < ${staleBefore})
         -- Esperando o usuário reconectar e já conferido há pouco: não adianta tentar de novo.
-        -- (Os demais entram mesmo com status recém-conferido: o aviso item/updated da Pluggy
-        --  só confere o status; os dados novos são puxados aqui.)
+        -- (Os demais entram mesmo com status recém-conferido: rede de segurança caso algum
+        --  aviso da Pluggy — item/updated, transactions/* — não tenha chegado.)
         AND NOT (needs_reconnect AND status_checked_at IS NOT NULL AND status_checked_at >= ${staleBefore})
       ORDER BY COALESCE(last_synced_at, 'epoch') ASC
       LIMIT ${QUEUE_LIMIT}`;

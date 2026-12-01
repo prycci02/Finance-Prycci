@@ -83,8 +83,17 @@ const DateRangeContext = createContext<DateRangeState | null>(null);
 
 const STORAGE_KEY = "financeos_period";
 
+// Data LOCAL (AAAA-MM-DD). toISOString() converte para UTC e, conforme o fuso
+// e o horário, empurrava o início/fim do período para o dia vizinho.
 function toDateStr(d: Date): string {
-  return d.toISOString().split("T")[0];
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+// "AAAA-MM-DD" como meia-noite LOCAL (new Date("AAAA-MM-DD") seria meia-noite UTC = dia anterior no Brasil)
+function parseDateStr(s: string): Date {
+  const [y, m, d] = s.split("-").map(Number);
+  return y && m && d ? new Date(y, m - 1, d) : new Date(s);
 }
 
 function formatLabel(start: Date, end: Date, preset: PeriodPreset): string {
@@ -116,8 +125,8 @@ export function DateRangeProvider({ children }: { children: React.ReactNode }) {
           setEndDate(dates.end);
           setPresetState(p);
         } else if (start && end) {
-          setStartDate(new Date(start));
-          setEndDate(new Date(end));
+          setStartDate(parseDateStr(start));
+          setEndDate(parseDateStr(end));
           setPresetState("custom");
         }
       }
