@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
 import sql from "@/lib/db";
 import { PLANS } from "@/lib/plans";
-import { createPreapproval, isTestMode } from "@/lib/billing/mercadopago";
+import { cancelPreapproval, createPreapproval, isTestMode } from "@/lib/billing/mercadopago";
 import { buildExternalReference } from "@/lib/billing/subscriptions";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +34,20 @@ export async function POST(request: Request) {
     // No modo de teste o pagador precisa ser um "usuário de teste" do Mercado Pago
     const testPayer = (process.env.MP_TEST_PAYER_EMAIL || "").trim();
     const payerEmail = isTestMode() && testPayer ? testPayer : user.email;
+
+    // Cliques anteriores que não foram pagos: cancela para não acumular pendências no Mercado Pago
+    const stale = await sql`
+      SELECT provider_subscription_id FROM subscriptions
+      WHERE user_id = ${userId} AND status = 'pending'`;
+    for (const s of stale) {
+      try {
+        await cancelPreapproval(s.provider_subscription_id);
+      } catch (e) {
+        console.warn("[billing/checkout] não cancelou pendente", s.provider_subscription_id, e instanceof Error ? e.message : e);
+      }
+      await sql`UPDATE subscriptions SET status = 'cancelled', cancelled_at = now(), updated_at = now()
+                WHERE provider_subscription_id = ${s.provider_subscription_id} AND status = 'pending'`;
+    }
 
     const appUrl = (process.env.NEXT_PUBLIC_APP_URL || new URL(request.url).origin).replace(/\/$/, "");
     const info = PLANS[plan];
