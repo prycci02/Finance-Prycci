@@ -1,16 +1,19 @@
 import { waitUntil } from "@vercel/functions";
 import { checkAndPullItem, refreshItemStatus } from "@/lib/pluggy/sync";
 import { secretMatches } from "@/lib/secret";
+import { verifyPluggySignature } from "@/lib/pluggy/webhook-signature";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
 // Avisos (webhooks) da Pluggy: item atualizado, erro de login, consentimento vencido etc.
 //
-// Segurança: a Pluggy não assina os avisos; por isso o webhook é cadastrado com um
-// cabeçalho secreto (x-prycci-webhook-secret = PLUGGY_WEBHOOK_SECRET) — ver
-// scripts/pluggy-webhooks.mjs. Além disso, o aviso é só um GATILHO: o status real é
-// sempre lido na API da Pluggy, então um aviso falso não consegue mudar nada.
+// Segurança: cada aviso vem assinado no cabeçalho X-Pluggy-Signature
+// (t=<timestamp>,v1=<HMAC-SHA256 de "<t>.<corpo>"> com PLUGGY_SIGNING_SECRET); avisos
+// sem assinatura válida ou com timestamp antigo (> 5 min) são recusados — ver
+// lib/pluggy/webhook-signature.ts. Sem PLUGGY_SIGNING_SECRET, vale o cabeçalho antigo
+// x-prycci-webhook-secret (PLUGGY_WEBHOOK_SECRET). Além disso, o aviso é só um GATILHO:
+// o status real é sempre lido na API da Pluggy, então um aviso falso não muda nada.
 //
 // A Pluggy espera resposta 2xx em até 5 s: respondemos logo e, quando o aviso traz dados
 // novos (item/updated, transactions/*), puxamos os dados daquele banco DEPOIS da resposta
@@ -39,13 +42,25 @@ function pullInBackground(itemId: string, force: boolean) {
 }
 
 export async function POST(request: Request) {
-  if (!secretMatches(request.headers.get("x-prycci-webhook-secret"), process.env.PLUGGY_WEBHOOK_SECRET)) {
+  // Corpo BRUTO: a assinatura é calculada sobre os bytes exatos recebidos
+  const rawBody = await request.text();
+
+  // Com PLUGGY_SIGNING_SECRET configurado, só vale a assinatura X-Pluggy-Signature
+  // (o cabeçalho antigo x-prycci-webhook-secret deixa de ser aceito).
+  const signingSecret = (process.env.PLUGGY_SIGNING_SECRET || "").trim();
+  if (signingSecret) {
+    const check = verifyPluggySignature(request.headers.get("x-pluggy-signature"), rawBody, signingSecret);
+    if (!check.ok) {
+      console.warn("[pluggy webhook] recusado:", check.reason);
+      return Response.json({ error: "Não autorizado" }, { status: 401 });
+    }
+  } else if (!secretMatches(request.headers.get("x-prycci-webhook-secret"), process.env.PLUGGY_WEBHOOK_SECRET)) {
     return Response.json({ error: "Não autorizado" }, { status: 401 });
   }
 
   let payload: Record<string, unknown>;
   try {
-    payload = await request.json();
+    payload = JSON.parse(rawBody);
   } catch {
     return Response.json({ error: "JSON inválido" }, { status: 400 });
   }
