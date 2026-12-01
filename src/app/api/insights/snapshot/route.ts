@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
 import { requirePlan } from "@/lib/plan-guard";
-import { creditTotalsRow } from "@/lib/credit";
+import { creditTotalsRow, getActiveBalance } from "@/lib/credit";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     const [incomeRow, expenseRow, balanceRow, creditRow, investRow, categoriesRows] = await Promise.all([
       sql`SELECT COALESCE(SUM(amount), 0)::float AS total FROM transactions WHERE user_id = ${userId} AND amount > 0 AND date >= DATE_TRUNC('month', NOW()) AND date < DATE_TRUNC('month', NOW()) + INTERVAL '1 month'`,
       sql`SELECT COALESCE(SUM(ABS(amount)), 0)::float AS total FROM transactions WHERE user_id = ${userId} AND amount < 0 AND date >= DATE_TRUNC('month', NOW()) AND date < DATE_TRUNC('month', NOW()) + INTERVAL '1 month'`,
-      sql`SELECT COALESCE(SUM(balance), 0)::float AS total FROM accounts WHERE user_id = ${userId} AND type NOT IN ('CREDIT','CREDIT_CARD')`,
+      getActiveBalance(userId).then((total) => [{ total }]), // só conexões ativas
       creditTotalsRow(userId),
       sql`SELECT COALESCE(SUM(i.balance), 0)::float AS total FROM investments i JOIN pluggy_items pi ON i.item_id = pi.id WHERE pi.user_id = ${userId}`,
       sql`SELECT COALESCE(category, 'Outros') AS category, SUM(ABS(amount))::float AS total FROM transactions WHERE user_id = ${userId} AND amount < 0 AND date >= DATE_TRUNC('month', NOW()) GROUP BY category ORDER BY total DESC LIMIT 10`,
