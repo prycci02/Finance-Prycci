@@ -31,9 +31,25 @@ async function mp<T>(method: string, path: string, body?: unknown, idempotencyKe
   const text = await res.text();
   if (!res.ok) {
     // Não inclui o token; a mensagem do MP ajuda a diagnosticar
-    throw new Error(`Mercado Pago ${method} ${path} → ${res.status}: ${text.slice(0, 300)}`);
+    throw new MpError(res.status, `Mercado Pago ${method} ${path} → ${res.status}: ${text.slice(0, 300)}`);
   }
-  return (text ? JSON.parse(text) : {}) as T;
+  try {
+    return (text ? JSON.parse(text) : {}) as T;
+  } catch {
+    throw new MpError(502, `Mercado Pago ${method} ${path} → resposta não é JSON`);
+  }
+}
+
+/** Erro da API do Mercado Pago, com o código HTTP (404 = não existe, 5xx = falha temporária). */
+export class MpError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+    this.name = "MpError";
+  }
+  /** 4xx (exceto 429): o recurso não existe / não é desta conta → não adianta tentar de novo. */
+  get isPermanent() {
+    return this.status >= 400 && this.status < 500 && this.status !== 429;
+  }
 }
 
 export interface MpPreapproval {
