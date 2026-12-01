@@ -19,14 +19,8 @@ export function PluggyWidget() {
       const itemId = await openPluggyConnect();
       if (!itemId) return; // usuário fechou o widget
 
-      toast({ title: "Banco conectado!", description: "Buscando contas, transações e investimentos..." });
-      const { ok, data } = await saveAndSyncItem(itemId);
-      if (ok) {
-        toast({ title: "Banco adicionado com sucesso!", description: data.message });
-      } else {
-        toast({ title: "Banco salvo, mas sincronização falhou", description: data.error || data.message || "Tente sincronizar novamente.", variant: "destructive" });
-      }
-      window.location.reload();
+      await saveAndSyncItem(itemId);
+      toast({ title: "Banco conectado!", description: "Buscando contas e transações — acompanhe o status no topo da tela." });
     } catch (err) {
       const e = err as Error & { code?: string };
       toast({

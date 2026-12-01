@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "next lint"
+    "lint": "next lint",
+    "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/"
   },
   "dependencies": {
     "@radix-ui/react-avatar": "^1.1.11",
@@ -21,12 +22,13 @@
     "@radix-ui/react-toast": "^1.2.15",
     "@supabase/ssr": "^0.10.0",
     "@supabase/supabase-js": "^2.100.1",
+    "@vercel/functions": "^3.12.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "lucide-react": "^1.7.0",
     "next": "14.2.35",
     "pluggy-connect-sdk": "^2.13.0",
-    "pluggy-sdk": "^0.83.0",
+    "pluggy-sdk": "^0.98.0",
     "postgres": "^3.4.8",
     "react": "^18",
     "react-dom": "^18",

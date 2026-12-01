@@ -1,6 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useBankSync, type BankSyncEntry } from "@/lib/pluggy/bank-sync-store";
+import { SYNC_STATE_LABEL, type BankSyncState } from "@/lib/pluggy/sync-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -25,10 +27,14 @@ const TONE_CLASSES: Record<Tone, string> = {
 
 const STALE_MS = 3 * 86400_000;
 
-function describe(c: BankConnection): { label: string; tone: Tone; detail: string | null } {
+const LIVE_TONE: Record<BankSyncState, Tone> = { syncing: "info", updated: "ok", error: "error", reconnect: "error" };
+
+function describe(c: BankConnection, live?: BankSyncEntry): { label: string; tone: Tone; detail: string | null } {
   if (c.source === "manual") return { label: "Extrato importado", tone: "muted", detail: null };
+  // Sincronização em andamento nesta tela: mostra o estado ao vivo
+  if (live) return { label: SYNC_STATE_LABEL[live.state], tone: LIVE_TONE[live.state], detail: live.message };
   if (c.needs_reconnect) return { label: "Precisa reconectar", tone: "error", detail: c.status_message };
-  if (c.status === "UPDATING") return { label: "Atualizando", tone: "info", detail: null };
+  if (c.status === "UPDATING") return { label: "Sincronizando", tone: "info", detail: null };
   if (c.status_reason) return { label: "Instável", tone: "warn", detail: c.status_message };
   if (c.last_sync_error) return { label: "Erro no último sync", tone: "warn", detail: "Tentaremos de novo automaticamente." };
   if (!c.last_synced_at || Date.now() - new Date(c.last_synced_at).getTime() > STALE_MS) {
@@ -39,7 +45,11 @@ function describe(c: BankConnection): { label: string; tone: Tone; detail: strin
 
 export function BankConnections() {
   const { items, loading, error, reload } = useBankConnections();
+  const { banks: liveBanks, dataVersion } = useBankSync();
   const [busy, setBusy] = useState<string | null>(null);
+
+  // Um banco terminou de sincronizar → recarrega a lista (última sincronização, contas)
+  useEffect(() => { if (dataVersion > 0) reload(); }, [dataVersion, reload]);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
 
@@ -48,12 +58,9 @@ export function BankConnections() {
     try {
       const itemId = await openPluggyConnect(c.item_id);
       if (!itemId) return;
-      toast({ title: "Banco reconectado!", description: "Buscando os dados mais recentes..." });
-      const { ok, data } = await saveAndSyncItem(itemId);
-      toast(ok
-        ? { title: "Tudo certo", description: data.message }
-        : { title: "Reconectado, mas a sincronização falhou", description: data.error || "Tente sincronizar novamente.", variant: "destructive" });
-      window.location.reload();
+      await saveAndSyncItem(itemId);
+      toast({ title: "Banco reconectado!", description: "Buscando os dados mais recentes — acompanhe o status no topo da tela." });
+      reload();
     } catch (e) {
       toast({ title: "Erro ao reconectar", description: e instanceof Error ? e.message : "Erro desconhecido", variant: "destructive" });
     } finally {
@@ -122,7 +129,7 @@ export function BankConnections() {
         ) : (
           <ul className="divide-y divide-slate-800">
             {items.map((c) => {
-              const st = describe(c);
+              const st = describe(c, liveBanks.find((b) => b.id === c.id));
               const name = translateInstitution(c.institution_name);
               return (
                 <li key={c.id} className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center">

@@ -1,11 +1,18 @@
 import sql from "@/lib/db";
 import { createPluggyClient } from "@/lib/pluggy/client";
 import { assessItem, isItemGoneError, reasonMessage } from "@/lib/pluggy/status";
-import type { Transaction as PluggyTransaction } from "pluggy-sdk";
+import { isAlreadyUpdatingError, pluggyErrorInfo } from "@/lib/pluggy/errors";
+import { isPluggyUpdating, needsDataPull, type BankSyncState } from "@/lib/pluggy/sync-state";
+import type { Item, Transaction as PluggyTransaction } from "pluggy-sdk";
 
 // Sincronização de dados bancários (Pluggy → banco do app).
-// Usada pelo botão "Sincronizar" (api/pluggy/sync), pelo sync diário (api/cron/sync-banks)
-// e, para atualizar os totais, pela importação de extrato.
+//
+// Fluxo assíncrono (o botão "Sincronizar" não espera os bancos — limite de 60 s da Vercel):
+//   1. triggerItemUpdate  → pede à Pluggy para atualizar o banco e responde na hora
+//   2. checkAndPullItem   → chamada curta POR BANCO: confere o status e, quando a Pluggy
+//                           terminou, puxa os dados daquele banco (api/pluggy/sync/item)
+//   3. webhooks da Pluggy  → item/updated e transactions/* também puxam os dados (api/pluggy/webhook)
+// syncItem continua sendo usado pelo sync diário (api/cron/sync-banks).
 
 export type LogFn = (msg: string) => void;
 type Pluggy = ReturnType<typeof createPluggyClient>;
@@ -73,8 +80,91 @@ export async function refreshItemStatus(pluggyItemId: string, pluggy: Pluggy = c
   }
 }
 
+export interface BankSyncResult {
+  id: string;            // id em pluggy_items
+  itemId: string;        // id do item na Pluggy
+  institution: string;
+  state: BankSyncState;
+  message: string | null;
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  return Promise.race([
+    p,
+    new Promise<T>((_, reject) => setTimeout(() => reject(new Error(`Tempo esgotado (${ms / 1000}s)`)), ms)),
+  ]);
+}
+
+// Passo 1: pede à Pluggy para buscar dados novos no banco. Não espera a coleta terminar.
+export async function triggerItemUpdate(dbItem: DbItem, pluggy: Pluggy = createPluggyClient()): Promise<BankSyncResult> {
+  const base = { id: dbItem.id, itemId: dbItem.item_id, institution: dbItem.institution_name };
+  try {
+    const item = await withTimeout(pluggy.updateItem(dbItem.item_id), 10_000);
+    await sql`UPDATE pluggy_items SET status = ${String(item.status)}, status_checked_at = now(), last_sync_error = NULL
+      WHERE id = ${dbItem.id}::uuid`;
+    return { ...base, state: "syncing", message: null };
+  } catch (err) {
+    if (isAlreadyUpdatingError(err)) {
+      // Já há uma atualização rodando para este banco: só acompanhar
+      await sql`UPDATE pluggy_items SET status = 'UPDATING', status_checked_at = now() WHERE id = ${dbItem.id}::uuid`;
+      return { ...base, state: "syncing", message: "Este banco já estava sincronizando." };
+    }
+    if (isItemGoneError(err)) {
+      await sql`UPDATE pluggy_items SET status = 'DELETED', needs_reconnect = true, status_reason = 'ITEM_NOT_FOUND',
+        status_checked_at = now(), last_sync_error = ${reasonMessage("ITEM_NOT_FOUND")} WHERE id = ${dbItem.id}::uuid`;
+      return { ...base, state: "reconnect", message: reasonMessage("ITEM_NOT_FOUND") };
+    }
+    // Não deu para pedir uma coleta nova (ex.: banco limita atualizações manuais).
+    // Ainda vale puxar os últimos dados que a Pluggy tem: o passo 2 faz isso.
+    const info = pluggyErrorInfo(err);
+    console.warn(`[sync trigger] ${dbItem.item_id}: ${info.code ?? info.status ?? ""} ${info.message}`);
+    return { ...base, state: "syncing", message: "Buscando os últimos dados disponíveis deste banco." };
+  }
+}
+
+// Passo 2 (chamada curta, um banco): se a Pluggy ainda está coletando → "syncing";
+// se terminou e tem dados novos → puxa e grava; devolve o estado final.
+export async function checkAndPullItem(
+  dbItem: DbItem & { last_synced_at?: string | Date | null },
+  userId: string,
+  opts: { pluggy?: Pluggy; force?: boolean; log?: LogFn } = {},
+): Promise<BankSyncResult> {
+  const pluggy = opts.pluggy ?? createPluggyClient();
+  const base = { id: dbItem.id, itemId: dbItem.item_id, institution: dbItem.institution_name };
+
+  let item: Item;
+  try {
+    item = await pluggy.fetchItem(dbItem.item_id);
+  } catch (err) {
+    if (isItemGoneError(err)) {
+      await refreshItemStatus(dbItem.item_id, pluggy).catch(() => {});
+      return { ...base, state: "reconnect", message: reasonMessage("ITEM_NOT_FOUND") };
+    }
+    const msg = pluggyErrorInfo(err).message;
+    return { ...base, state: "error", message: `Não foi possível consultar o banco: ${msg}` };
+  }
+
+  const a = assessItem(item as Parameters<typeof assessItem>[0]);
+  if (isPluggyUpdating(item)) {
+    await sql`UPDATE pluggy_items SET status = ${a.status}, status_checked_at = now() WHERE id = ${dbItem.id}::uuid`;
+    return { ...base, state: "syncing", message: null };
+  }
+
+  if (opts.force || needsDataPull(item.lastUpdatedAt ?? null, dbItem.last_synced_at ?? null)) {
+    const r = await syncItem(dbItem, userId, { pluggy, log: opts.log, item });
+    await refreshUserAggregates(userId, opts.log);
+    if (!r.ok) return { ...base, institution: r.institution, state: "error", message: r.error ?? "Falha ao gravar os dados." };
+    return { ...base, institution: r.institution, state: r.needsReconnect ? "reconnect" : "updated", message: r.needsReconnect ? reasonMessage(r.reason) : null };
+  }
+
+  // Nada novo na Pluggy: só registra o status
+  await sql`UPDATE pluggy_items SET status = ${a.status}, needs_reconnect = ${a.needsReconnect},
+    status_reason = ${a.reason}, status_checked_at = now() WHERE id = ${dbItem.id}::uuid`;
+  return { ...base, state: a.needsReconnect ? "reconnect" : "updated", message: a.needsReconnect ? a.message : null };
+}
+
 // Sincroniza UM banco: confere o status e, se estiver ok, puxa contas, transações etc.
-export async function syncItem(dbItem: DbItem, userId: string, opts: { pluggy?: Pluggy; log?: LogFn } = {}): Promise<ItemSyncResult> {
+export async function syncItem(dbItem: DbItem, userId: string, opts: { pluggy?: Pluggy; log?: LogFn; item?: Item } = {}): Promise<ItemSyncResult> {
   const pluggy = opts.pluggy ?? createPluggyClient();
   const log = opts.log ?? noop;
   const base: ItemSyncResult = {
@@ -85,9 +175,9 @@ export async function syncItem(dbItem: DbItem, userId: string, opts: { pluggy?: 
 
   try {
     log(`Sync ${dbItem.institution_name}...`);
-    let item;
+    let item = opts.item;
     try {
-      item = await pluggy.fetchItem(dbItem.item_id);
+      item ??= await pluggy.fetchItem(dbItem.item_id);
     } catch (err) {
       if (isItemGoneError(err)) {
         await sql`UPDATE pluggy_items SET status = 'DELETED', needs_reconnect = true, status_reason = 'ITEM_NOT_FOUND',
@@ -205,7 +295,7 @@ async function syncTransactions(pluggy: Pluggy, dbItem: DbItem, userId: string, 
 
   for (const acct of dbAccounts) {
     try {
-      const txs = await pluggy.fetchAllTransactions(acct.pluggy_account_id, { from });
+      const txs = await pluggy.fetchAllTransactions(acct.pluggy_account_id, { dateFrom: from });
       log(`  ${txs.length} tx (${acct.type})`);
       for (const tx of txs as PluggyTransaction[]) {
         const txDate = typeof tx.date === "string" ? tx.date : new Date(tx.date).toISOString().split("T")[0];

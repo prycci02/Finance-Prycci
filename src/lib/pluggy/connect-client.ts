@@ -1,6 +1,7 @@
 "use client";
 
 import { apiFetch } from "@/lib/api-client";
+import { followBank } from "@/lib/pluggy/bank-sync-store";
 
 // Abre o widget da Pluggy (no navegador). Sem itemId = conectar banco novo;
 // com itemId = reconectar/atualizar um banco existente (refazer login, renovar consentimento).
@@ -34,19 +35,19 @@ export async function openPluggyConnect(itemId?: string): Promise<string | null>
   });
 }
 
-// Depois de conectar/reconectar: registra o item, puxa os dados e atualiza o resumo.
-export async function saveAndSyncItem(itemId: string) {
+// Depois de conectar/reconectar: registra o item e acompanha a sincronização SÓ desse banco
+// (painel de status no cabeçalho). Não espera terminar: a tela se atualiza sozinha.
+export async function saveAndSyncItem(itemId: string): Promise<{ id: string; institution: string }> {
   const saveRes = await apiFetch("/api/pluggy/items", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ itemId }),
   });
+  const json = await saveRes.json().catch(() => ({}));
   if (!saveRes.ok) {
-    const err = await saveRes.json().catch(() => ({}));
-    throw new Error(err.error || `Erro ao salvar conexão (${saveRes.status})`);
+    throw new Error(json.error || `Erro ao salvar conexão (${saveRes.status})`);
   }
-  const syncRes = await apiFetch("/api/pluggy/sync", { method: "POST" });
-  const syncData = await syncRes.json().catch(() => ({}));
-  await apiFetch("/api/pluggy/force-cache", { method: "POST" }).catch(() => {});
-  return { ok: syncRes.ok && !!syncData.synced, data: syncData as { message?: string; error?: string } };
+  const row = json.item as { id: string; institution_name: string };
+  void followBank(row.id, row.institution_name);
+  return { id: row.id, institution: row.institution_name };
 }

@@ -11,6 +11,7 @@ import { BankAvatar } from "@/components/bank-avatar";
 import { formatCurrency, calcPercentage, formatDate } from "@/lib/utils";
 import { apiFetch } from "@/lib/api-client";
 import { useDateRange } from "@/contexts/date-range-context";
+import { useBankSync } from "@/lib/pluggy/bank-sync-store";
 import {
   Wallet, CreditCard, TrendingUp, DollarSign, Building2,
   AlertCircle, ArrowDownLeft, ArrowUpRight, Scale, ChevronRight,
@@ -71,6 +72,8 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [creditScore, setCreditScore] = useState<{ score: number; label: string; color: string } | null>(null);
   const { startStr, endStr, label: periodLabel } = useDateRange();
+  // Recarrega quando um banco termina de sincronizar
+  const { dataVersion } = useBankSync();
 
   useEffect(() => {
     apiFetch("/api/credit/score").then((r) => r.json()).then((d) => { if (d.score) setCreditScore(d); }).catch(() => {});
@@ -89,7 +92,7 @@ export default function DashboardPage() {
       .catch((err) => { if (err.name !== "AbortError") setError(err.message || "Erro de rede"); })
       .finally(() => setLoading(false));
     return () => controller.abort();
-  }, [startStr, endStr]);
+  }, [startStr, endStr, dataVersion]);
 
   const totalBalance = data?.totalBalance ?? 0;
   const totalCreditUsed = data?.totalCreditUsed ?? 0;

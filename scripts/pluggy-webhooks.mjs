@@ -12,6 +12,8 @@ import { PluggyClient } from "pluggy-sdk";
 const EVENTS = [
   "item/updated", "item/error", "item/deleted",
   "item/waiting_user_input", "item/waiting_user_action", "item/login_succeeded",
+  // Dados novos: o app puxa as transações do banco assim que a Pluggy avisa
+  "transactions/created", "transactions/updated", "transactions/deleted",
 ];
 
 function loadEnv() {

@@ -4,86 +4,25 @@ import { RefreshCw, LogOut } from "lucide-react";
 import { useAuth } from "@/components/providers/session-provider";
 import { Button } from "@/components/ui/button";
 import { DateRangePicker } from "@/components/date-range-picker";
-import { useState } from "react";
+import { SyncStatusPanel } from "@/components/bancos/sync-status-panel";
+import { startSyncAll, useBankSync } from "@/lib/pluggy/bank-sync-store";
 import { toast } from "@/hooks/use-toast";
 
-// Parse seguro de resposta — trata texto puro e JSON inválido
-async function safeJson(res: Response): Promise<{ ok: boolean; data: Record<string, unknown> }> {
-  const text = await res.text();
-  try {
-    const data = JSON.parse(text);
-    return { ok: res.ok, data };
-  } catch {
-    console.error("Resposta não-JSON:", text.slice(0, 200));
-    return { ok: false, data: { error: text.slice(0, 100) } };
-  }
-}
-
 export function Header() {
-  const { user, session, signOut } = useAuth();
-  const [syncing, setSyncing] = useState(false);
-  const [lastSync, setLastSync] = useState<string | null>(null);
+  const { user, signOut } = useAuth();
+  const { running: syncing, lastFinishedAt } = useBankSync();
 
   const userName = user?.user_metadata?.name || user?.email?.split("@")[0] || "Usuário";
+  const lastSync = lastFinishedAt
+    ? new Date(lastFinishedAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })
+    : null;
 
-  // Headers com auth token para API calls
-  function authHeaders(): HeadersInit {
-    if (!session?.access_token) return {};
-    return { Authorization: `Bearer ${session.access_token}` };
-  }
-
+  // Dispara a atualização de cada banco e acompanha um por um (painel abaixo do botão).
+  // A tela não trava nem recarrega: o dashboard se atualiza quando cada banco termina.
   async function handleSync() {
-    setSyncing(true);
-    try {
-      // 1. Sincronizar
-      toast({ title: "Sincronizando dados bancários..." });
-      const syncResult = await safeJson(
-        await fetch("/api/pluggy/sync", { method: "POST", headers: authHeaders() })
-      );
-
-      if (!syncResult.ok || syncResult.data.error) {
-        toast({
-          title: "Erro na sincronização",
-          description: String(syncResult.data.error || "Erro desconhecido"),
-          variant: "destructive",
-        });
-        if (syncResult.data.logs) console.info("[sync logs]", syncResult.data.logs);
-        return;
-      }
-
-      // 2. Forçar cache (redundância)
-      toast({ title: "Atualizando dashboard..." });
-      await fetch("/api/pluggy/force-cache", { method: "POST", headers: authHeaders() }).catch(() => {});
-
-      // 3. Sucesso
-      const now = new Date().toLocaleString("pt-BR", {
-        day: "2-digit", month: "2-digit", year: "numeric",
-        hour: "2-digit", minute: "2-digit",
-      });
-      setLastSync(now);
-
-      const msg = String(syncResult.data.message || "Dados atualizados.");
-      const itemErrors = syncResult.data.itemErrors as Array<{ itemId: string; error: string }> | undefined;
-      const reconnect = syncResult.data.needsReconnect as Array<{ institution: string }> | undefined;
-      toast({
-        title: reconnect?.length
-          ? "Banco precisa ser reconectado"
-          : itemErrors?.length ? "Sincronização parcial" : `Dados atualizados • ${now}`,
-        description: reconnect?.length
-          ? `${reconnect.map((r) => r.institution).join(", ")}: abra Contas e clique em Reconectar.`
-          : itemErrors?.length ? `${msg} (${itemErrors.length} erro(s))` : msg,
-        variant: reconnect?.length ? "destructive" : undefined,
-      });
-
-      window.location.reload();
-    } catch (err) {
-      toast({
-        title: "Erro de rede",
-        description: err instanceof Error ? err.message : "Sem conexão com o servidor.",
-        variant: "destructive",
-      });
-    } finally {
-      setSyncing(false);
+    const r = await startSyncAll();
+    if (!r.ok) {
+      toast({ title: "Erro na sincronização", description: r.error || "Erro desconhecido", variant: "destructive" });
     }
   }
 
@@ -98,7 +37,8 @@ export function Header() {
         )}
       </div>
 
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="relative flex shrink-0 items-center gap-2">
+        <SyncStatusPanel />
         <DateRangePicker />
         <Button
           variant="outline"
