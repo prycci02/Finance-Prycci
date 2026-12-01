@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Plus, Lock } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { usePlan } from "@/hooks/use-plan";
-import { openPluggyConnect, saveAndSyncItem } from "@/lib/pluggy/connect-client";
+import { connectBank } from "@/lib/pluggy/connect-client";
 
 export function PluggyWidget() {
   const [loading, setLoading] = useState(false);
@@ -15,12 +15,11 @@ export function PluggyWidget() {
   async function handleConnect() {
     setLoading(true);
     try {
-      // O servidor confere o limite de bancos do plano ao gerar o token
-      const itemId = await openPluggyConnect();
-      if (!itemId) return; // usuário fechou o widget
-
-      await saveAndSyncItem(itemId);
-      toast({ title: "Banco conectado!", description: "Buscando contas e transações — acompanhe o status no topo da tela." });
+      // O servidor confere o limite de bancos do plano ao gerar o token.
+      // Conexão já em andamento para o banco: reaproveita o item existente (mensagem amigável).
+      const msg = await connectBank();
+      if (!msg) return; // usuário fechou o widget
+      toast(msg);
     } catch (err) {
       const e = err as Error & { code?: string };
       toast({

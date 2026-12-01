@@ -37,3 +37,22 @@ export function isAlreadyUpdatingError(err: unknown): boolean {
   if (code && ALREADY_UPDATING_CODES.has(code)) return true;
   return /ITEM_(IS_)?ALREADY_UPDATING|already (being )?updat|update is already in progress/i.test(message);
 }
+
+// Erro do widget de conexão (Pluggy Connect) → o que fazer.
+// "Atualização já em andamento" não é falha: reaproveitamos o item que já existe
+// (o que veio no erro, o último visto nos eventos do widget, ou o item do modo reconectar).
+export type ConnectErrorDecision =
+  | { kind: "reuse"; itemId: string }
+  | { kind: "reuse-by-bank" }                // em andamento, mas sem id: procurar o banco já salvo
+  | { kind: "error"; message: string };
+
+export function decideConnectError(
+  error: { message?: string; data?: { item?: { id?: string; status?: string } | null } | null },
+  ctx: { lastItemId?: string | null; updateItemId?: string | null } = {},
+): ConnectErrorDecision {
+  const item = error.data?.item;
+  const alreadyUpdating = isAlreadyUpdatingError({ message: error.message ?? "" }) || item?.status === "UPDATING";
+  if (!alreadyUpdating) return { kind: "error", message: error.message || "Erro desconhecido" };
+  const itemId = item?.id || ctx.lastItemId || ctx.updateItemId || null;
+  return itemId ? { kind: "reuse", itemId } : { kind: "reuse-by-bank" };
+}

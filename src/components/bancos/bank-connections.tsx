@@ -9,7 +9,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { BankAvatar } from "@/components/bank-avatar";
 import { ImportStatementPanel } from "@/components/bancos/import-statement-panel";
 import { useBankConnections, timeAgo, type BankConnection } from "@/hooks/use-bank-connections";
-import { openPluggyConnect, saveAndSyncItem } from "@/lib/pluggy/connect-client";
+import { connectBank } from "@/lib/pluggy/connect-client";
 import { translateInstitution } from "@/lib/institutions";
 import { apiFetch } from "@/lib/api-client";
 import { toast } from "@/hooks/use-toast";
@@ -56,10 +56,10 @@ export function BankConnections() {
   async function handleReconnect(c: BankConnection) {
     setBusy(c.id);
     try {
-      const itemId = await openPluggyConnect(c.item_id);
-      if (!itemId) return;
-      await saveAndSyncItem(itemId);
-      toast({ title: "Banco reconectado!", description: "Buscando os dados mais recentes — acompanhe o status no topo da tela." });
+      // Se o banco já estiver atualizando, reaproveita a conexão em andamento (sem erro)
+      const msg = await connectBank(c.item_id);
+      if (!msg) return;
+      toast(msg);
       reload();
     } catch (e) {
       toast({ title: "Erro ao reconectar", description: e instanceof Error ? e.message : "Erro desconhecido", variant: "destructive" });
