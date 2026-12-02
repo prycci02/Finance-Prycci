@@ -13,9 +13,12 @@ import { UpgradeOverlay } from "@/components/upgrade-overlay";
 import { ResponsiveContainer, RadialBarChart, RadialBar } from "recharts";
 import { ShieldCheck, Calculator, CreditCard, Sparkles, RefreshCw, Info } from "lucide-react";
 
+interface ScoreCriterion { id: string; nome: string; pontos: number; max: number; motivo: string; comoMelhorar: string }
+
 interface ScoreData {
   score: number; label: string; color: string;
-  breakdown: { renda: number; comprometimento: number; credito: number; regularidade: number; diversificacao: number };
+  criterios: ScoreCriterion[];
+  janela?: { mesesComDados: number };
   capacidade: { rendaMedia: number; gastosMedios: number; disponivelMensal: number; parcelaMaxSugerida: number; credito12x: number; credito24x: number; credito36x: number };
   creditUsed: number; creditLimit: number;
 }
@@ -28,14 +31,6 @@ const BANK_RATES: Record<string, number> = {
 };
 
 const COLOR_MAP: Record<string, string> = { green: "#10b981", yellow: "#eab308", orange: "#f97316", red: "#ef4444" };
-
-const SCORE_TOOLTIPS: Record<string, string> = {
-  "Renda Mensal": "Pontuação baseada no volume da sua receita mensal",
-  "Comprometimento": "Relação entre seus gastos e sua renda. Ideal: gastar menos de 50% da receita",
-  "Uso do Crédito": "Percentual do limite de crédito utilizado. Ideal: usar menos de 30% do limite",
-  "Regularidade": "Consistência da sua renda nos últimos 3 meses",
-  "Diversificação": "Quantidade de bancos conectados e volume investido",
-};
 
 export default function CreditoPage() {
   const [scoreData, setScoreData] = useState<ScoreData | null>(null);
@@ -97,7 +92,6 @@ export default function CreditoPage() {
 
   if (loading) return <CreditoSkeleton />;
   const s = scoreData;
-  const b = s?.breakdown;
   const c = s?.capacidade;
 
   return (
@@ -113,17 +107,21 @@ export default function CreditoPage() {
       <Card className="border-slate-800 bg-slate-900">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-white"><ShieldCheck className="h-5 w-5 text-emerald-400" />Score Prycci</CardTitle>
-          <p className="text-xs text-slate-500">Calculado com base no seu comportamento financeiro real nos bancos conectados. Atualizado automaticamente a cada sincronização.</p>
+          <p className="text-xs text-slate-500">Estimativa calculada com o seu comportamento financeiro real nos bancos conectados — não é o score de birôs (Serasa etc.) nem garantia de aprovação.</p>
         </CardHeader>
         <CardContent>
           <div className="flex flex-col gap-6 md:flex-row md:items-start">
             <ScoreGauge score={s?.score ?? 0} color={s?.color ?? "red"} label={s?.label ?? ""} />
-            <div className="flex-1 space-y-3">
-              <ScoreBar name="Renda Mensal" value={b?.renda ?? 0} max={200} tooltip={SCORE_TOOLTIPS["Renda Mensal"]} />
-              <ScoreBar name="Comprometimento" value={b?.comprometimento ?? 0} max={200} tooltip={SCORE_TOOLTIPS["Comprometimento"]} />
-              <ScoreBar name="Uso do Crédito" value={b?.credito ?? 0} max={200} tooltip={SCORE_TOOLTIPS["Uso do Crédito"]} />
-              <ScoreBar name="Regularidade" value={b?.regularidade ?? 0} max={200} tooltip={SCORE_TOOLTIPS["Regularidade"]} />
-              <ScoreBar name="Diversificação" value={b?.diversificacao ?? 0} max={200} tooltip={SCORE_TOOLTIPS["Diversificação"]} />
+            <div className="flex-1 space-y-4">
+              {(s?.criterios ?? []).map((cr) => (
+                <ScoreBar key={cr.id} name={cr.nome} value={cr.pontos} max={cr.max} motivo={cr.motivo} comoMelhorar={cr.comoMelhorar} />
+              ))}
+              {s?.janela?.mesesComDados ? (
+                <p className="text-[11px] text-slate-500">
+                  Base: {s.janela.mesesComDados} {s.janela.mesesComDados === 1 ? "mês fechado" : "meses fechados"} (até 6; os mais recentes pesam mais).
+                  Transferências entre suas contas, pagamentos de fatura e investimentos não contam como renda nem gasto.
+                </p>
+              ) : null}
             </div>
           </div>
         </CardContent>
@@ -324,16 +322,18 @@ function ScoreGauge({ score, color, label }: { score: number; color: string; lab
   );
 }
 
-function ScoreBar({ name, value, max, tooltip }: { name: string; value: number; max: number; tooltip?: string }) {
-  const pct = Math.round((value / max) * 100);
+function ScoreBar({ name, value, max, motivo, comoMelhorar }: { name: string; value: number; max: number; motivo?: string; comoMelhorar?: string }) {
+  const pct = max > 0 ? Math.round((value / max) * 100) : 0;
   const color = pct >= 75 ? "bg-emerald-500" : pct >= 50 ? "bg-yellow-500" : pct >= 25 ? "bg-orange-500" : "bg-red-500";
   return (
     <div>
       <div className="flex items-center justify-between text-xs">
-        <span className="flex items-center text-slate-400">{name}{tooltip && <InfoTooltip text={tooltip} />}</span>
-        <span className="text-slate-500">{value}/{max}</span>
+        <span className="font-medium text-slate-300">{name}</span>
+        <span className={pct === 0 ? "text-red-400" : "text-slate-500"}>{value}/{max}</span>
       </div>
       <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-800"><div className={`h-full rounded-full ${color}`} style={{ width: `${pct}%` }} /></div>
+      {motivo && <p className="mt-1 text-[11px] text-slate-400">{motivo}</p>}
+      {comoMelhorar && pct < 100 && <p className="text-[11px] text-emerald-400/90">→ {comoMelhorar}</p>}
     </div>
   );
 }
