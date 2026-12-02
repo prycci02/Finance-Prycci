@@ -25,10 +25,10 @@ export async function GET(request: Request) {
     // === SEÇÕES 1 e 2: Score Prycci e capacidade de empréstimo ===
     // Mesmo motor de /api/credit/score (lib/score/engine.ts): renda real em 6 meses,
     // dívidas, reserva etc. As duas rotas nunca divergem.
-    const [score, credit] = await Promise.all([loadScore(userId), getCreditSummary(userId)]);
+    const [score, credit] = await Promise.all([loadScore(userId, "pessoal"), getCreditSummary(userId, "pessoal")]);
     const scoreBreakdown = {
       total: score.score, label: score.label, color: score.color,
-      criterios: score.criterios, janela: score.janela, exclusoes: score.exclusoes,
+      criterios: score.criterios, janela: score.janela, exclusoes: score.exclusoes, entreVisoes: score.entreVisoes, visao: score.scope,
     };
     const c = score.capacidade;
     const loanCapacity = {

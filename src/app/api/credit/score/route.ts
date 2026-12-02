@@ -18,7 +18,7 @@ export async function GET(request: Request) {
 
     const [r, creditRow, banksListRows] = await Promise.all([
       loadScore(userId),
-      creditTotalsRow(userId),
+      creditTotalsRow(userId, "pessoal"),
       sql`SELECT DISTINCT institution_name FROM pluggy_items WHERE user_id = ${userId} AND status <> 'DELETED'`,
     ]);
 
@@ -38,6 +38,8 @@ export async function GET(request: Request) {
       capacidade: r.capacidade,
       janela: r.janela,
       exclusoes: r.exclusoes,
+      entreVisoes: r.entreVisoes,
+      visao: "pessoal", // plano Pro: só contas Pessoais (a visão Empresa fica para o plano Business)
       creditUsed: creditRow[0].used, creditLimit: creditRow[0].lim,
       bancos: banksListRows.map((b) => String(b.institution_name)),
     });

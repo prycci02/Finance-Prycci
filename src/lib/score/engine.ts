@@ -14,11 +14,19 @@
 // "Renda real" e "gastos reais" excluem: transferências entre as próprias contas (pares de mesmo valor
 // entre contas diferentes em até 2 dias, e as categorias de transferência de mesma titularidade),
 // pagamentos de fatura de cartão, aplicações/resgates de investimento e créditos no cartão (pagamento/estorno).
+//
+// Visão Pessoal x Empresa (accounts.usage — ver lib/account-usage.ts): o score usa só as contas da
+// visão pedida (o plano Pro usa "pessoal"). Transferência entre contas de visões diferentes não é
+// interna: Empresa → Pessoal é RENDA na visão Pessoal (pró-labore); Pessoal → Empresa é GASTO
+// (aporte na empresa). A visão "empresa" já é calculável, para o plano Business no futuro.
+
+export type Scope = "pessoal" | "empresa";
 
 export interface ScoreTx {
   id: string;
   accountId: string;
   accountKind: "bank" | "card";
+  scope?: Scope;              // uso da conta (padrão: pessoal)
   date: string;               // AAAA-MM-DD
   amount: number;             // saída negativa, entrada positiva (convenção do app)
   type: string | null;        // DEBIT | CREDIT
@@ -28,7 +36,8 @@ export interface ScoreTx {
 
 export interface ScoreInput {
   today: string;              // AAAA-MM-DD
-  transactions: ScoreTx[];
+  scope?: Scope;              // visão calculada (padrão: pessoal). Os demais campos já vêm filtrados por ela,
+  transactions: ScoreTx[];    // exceto transactions: TODAS as contas (para achar as transferências entre visões)
   credit: { percent: number | null; overLimitCards: number; usedWithoutLimit: number };
   loans: { outstanding: number }[];
   bills: { dueDate: string | null; status: string | null; amount: number }[];
@@ -36,7 +45,8 @@ export interface ScoreInput {
   investmentsTotal: number;
 }
 
-export type TxKind = "income" | "expense" | "own_transfer" | "card_payment" | "investment" | "card_credit";
+// cross_in / cross_out: transferência recebida de / enviada para uma conta da OUTRA visão
+export type TxKind = "income" | "expense" | "own_transfer" | "card_payment" | "investment" | "card_credit" | "cross_in" | "cross_out";
 
 export interface Criterion {
   id: "renda" | "comprometimento" | "credito" | "dividas" | "regularidade" | "reserva";
@@ -60,6 +70,11 @@ export interface ScoreResult {
   };
   janela: { meses: MonthSummary[]; mesesComDados: number };
   exclusoes: Record<"transferenciasProprias" | "pagamentosFatura" | "investimentos" | "creditosCartao", { qtd: number; valor: number }>;
+  // Transferências com a outra visão que ENTRARAM na conta: pró-labore (Pessoal) — já somado na renda
+  entreVisoes: { recebido: { qtd: number; valor: number }; enviado: { qtd: number; valor: number } };
+  // Gastos REAIS por categoria (média mensal na janela, maiores primeiro; categoria da Pluggy em inglês)
+  categorias: { categoria: string; mediaMensal: number }[];
+  scope: Scope;
 }
 
 // ---------- Classificação das transações ----------
@@ -91,7 +106,15 @@ export function classifyTransactions(txs: ScoreTx[]): Map<string, TxKind> {
   const usedCard = new Set<string>();
   for (const d of txs.filter((t) => t.accountKind === "bank" && !isCredit(t) && !kind.has(t.id))) {
     const m = cardCredits.find((c) => !usedCard.has(c.id) && near(c.amount, d.amount) && Math.abs(dayNum(c.date) - dayNum(d.date)) <= 3);
-    if (m) { usedCard.add(m.id); kind.set(d.id, "card_payment"); }
+    if (!m) continue;
+    usedCard.add(m.id);
+    if ((m.scope ?? "pessoal") === (d.scope ?? "pessoal")) {
+      kind.set(d.id, "card_payment");
+    } else {
+      // Conta de uma visão pagando o cartão da outra (ex.: a empresa paga a fatura do cartão pessoal):
+      // é dinheiro passando de uma visão para a outra, como o pró-labore.
+      kind.set(m.id, "cross_in"); kind.set(d.id, "cross_out");
+    }
   }
 
   // 3. Transferência entre as próprias contas: crédito numa conta + débito de mesmo valor em OUTRA conta (até 2 dias)
@@ -106,7 +129,13 @@ export function classifyTransactions(txs: ScoreTx[]): Map<string, TxKind> {
       const gap = Math.abs(dayNum(d.date) - dayNum(c.date));
       if (gap <= 2 && gap < bestGap) { best = d; bestGap = gap; }
     }
-    if (best) { usedDebit.add(best.id); kind.set(c.id, "own_transfer"); kind.set(best.id, "own_transfer"); }
+    if (!best) continue;
+    usedDebit.add(best.id);
+    if ((c.scope ?? "pessoal") === (best.scope ?? "pessoal")) {
+      kind.set(c.id, "own_transfer"); kind.set(best.id, "own_transfer");
+    } else {
+      kind.set(c.id, "cross_in"); kind.set(best.id, "cross_out"); // ex.: Empresa → Pessoal (pró-labore)
+    }
   }
 
   // 4. O resto: entrada = renda, saída = gasto
@@ -129,8 +158,18 @@ export function windowMonths(today: string, n = 6): string[] {
 
 // Peso maior nos meses recentes: 1, 2, 3, 4, 5, 6 (do mais antigo ao mais recente).
 // Meses antes do início dos dados não contam (não viram "renda zero").
-export function monthlySeries(txs: ScoreTx[], kinds: Map<string, TxKind>, today: string): MonthSummary[] {
+// O que conta como renda/gasto na visão: além de income/expense, transferência recebida da outra
+// visão é renda na Pessoal (pró-labore) e aporte (não é receita) na Empresa; enviada é gasto nas duas.
+export function countsAs(k: TxKind | undefined, scope: Scope): "renda" | "gasto" | null {
+  if (k === "income") return "renda";
+  if (k === "expense" || k === "cross_out") return "gasto";
+  if (k === "cross_in") return scope === "pessoal" ? "renda" : null;
+  return null;
+}
+
+export function monthlySeries(allTxs: ScoreTx[], kinds: Map<string, TxKind>, today: string, scope: Scope = "pessoal"): MonthSummary[] {
   const months = windowMonths(today);
+  const txs = allTxs.filter((t) => (t.scope ?? "pessoal") === scope);
   const first = txs.reduce<string | null>((min, t) => (min === null || t.date < min ? t.date : min), null);
   return months.flatMap((mes, i) => {
     // O mês conta se os dados começam até o dia 7 dele
@@ -138,9 +177,9 @@ export function monthlySeries(txs: ScoreTx[], kinds: Map<string, TxKind>, today:
     let renda = 0, gastos = 0;
     for (const t of txs) {
       if (!t.date.startsWith(mes)) continue;
-      const k = kinds.get(t.id);
-      if (k === "income") renda += Math.abs(t.amount);
-      else if (k === "expense") gastos += Math.abs(t.amount);
+      const c = countsAs(kinds.get(t.id), scope);
+      if (c === "renda") renda += Math.abs(t.amount);
+      else if (c === "gasto") gastos += Math.abs(t.amount);
     }
     return [{ mes, renda: round2(renda), gastos: round2(gastos), peso: i + 1 }];
   });
@@ -158,18 +197,37 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 function round2(v: number) { return Math.round(v * 100) / 100; }
 
 export function computeScore(input: ScoreInput): ScoreResult {
+  const scope: Scope = input.scope ?? "pessoal";
   const kinds = classifyTransactions(input.transactions);
-  const series = monthlySeries(input.transactions, kinds, input.today);
+  const series = monthlySeries(input.transactions, kinds, input.today, scope);
   const renda = weightedAverage(series, "renda");
   const gastos = weightedAverage(series, "gastos");
+  // Daqui em diante, só as transações das contas da visão
+  const scopeTxs = input.transactions.filter((t) => (t.scope ?? "pessoal") === scope);
 
   const exclusoes = { transferenciasProprias: { qtd: 0, valor: 0 }, pagamentosFatura: { qtd: 0, valor: 0 }, investimentos: { qtd: 0, valor: 0 }, creditosCartao: { qtd: 0, valor: 0 } };
+  const entreVisoes = { recebido: { qtd: 0, valor: 0 }, enviado: { qtd: 0, valor: 0 } };
   const bucket: Partial<Record<TxKind, keyof typeof exclusoes>> = { own_transfer: "transferenciasProprias", card_payment: "pagamentosFatura", investment: "investimentos", card_credit: "creditosCartao" };
   const inWindow = new Set(series.map((m) => m.mes));
-  for (const t of input.transactions) {
-    const b = bucket[kinds.get(t.id) as TxKind];
-    if (b && inWindow.has(t.date.slice(0, 7))) { exclusoes[b].qtd++; exclusoes[b].valor = round2(exclusoes[b].valor + Math.abs(t.amount)); }
+  for (const t of scopeTxs) {
+    if (!inWindow.has(t.date.slice(0, 7))) continue;
+    const k = kinds.get(t.id) as TxKind;
+    const b = bucket[k];
+    if (b) { exclusoes[b].qtd++; exclusoes[b].valor = round2(exclusoes[b].valor + Math.abs(t.amount)); }
+    const x = k === "cross_in" ? entreVisoes.recebido : k === "cross_out" ? entreVisoes.enviado : null;
+    if (x) { x.qtd++; x.valor = round2(x.valor + Math.abs(t.amount)); }
   }
+
+  const porCategoria = new Map<string, number>();
+  for (const t of scopeTxs) {
+    if (!inWindow.has(t.date.slice(0, 7)) || countsAs(kinds.get(t.id), scope) !== "gasto") continue;
+    const cat = t.category || "Outros";
+    porCategoria.set(cat, (porCategoria.get(cat) ?? 0) + Math.abs(t.amount));
+  }
+  const categorias = Array.from(porCategoria.entries())
+    .map(([categoria, total]) => ({ categoria, mediaMensal: round2(total / Math.max(series.length, 1)) }))
+    .sort((a, b) => b.mediaMensal - a.mediaMensal)
+    .slice(0, 10);
 
   const capacidade = (() => {
     const disponivel = Math.max(renda - gastos, 0);
@@ -179,7 +237,7 @@ export function computeScore(input: ScoreInput): ScoreResult {
 
   if (series.length === 0) {
     return {
-      score: 0, label: "Indisponível", color: "red", capacidade, janela: { meses: [], mesesComDados: 0 }, exclusoes,
+      score: 0, label: "Indisponível", color: "red", capacidade, janela: { meses: [], mesesComDados: 0 }, exclusoes, entreVisoes, categorias, scope,
       criterios: [{ id: "renda", nome: "Dados insuficientes", pontos: 0, max: 1000, motivo: "Ainda não há um mês fechado de transações nos bancos conectados.", comoMelhorar: "Conecte seus bancos e sincronize; o score aparece depois do primeiro mês completo." }],
     };
   }
@@ -194,7 +252,7 @@ export function computeScore(input: ScoreInput): ScoreResult {
     const excl = exclusoes.transferenciasProprias.valor + exclusoes.pagamentosFatura.valor + exclusoes.investimentos.valor;
     criterios.push({
       id: "renda", nome: "Renda real", pontos, max: 150,
-      motivo: `Sua renda real é ${brl(renda)}/mês ${janelaTxt}${excl > 0 ? ` (fora ${brl(excl)} de transferências entre suas contas, faturas e investimentos)` : ""}.`,
+      motivo: `Sua renda real é ${brl(renda)}/mês ${janelaTxt}${scope === "pessoal" && entreVisoes.recebido.valor > 0 ? `, incluindo ${brl(entreVisoes.recebido.valor)} vindos das contas da empresa (pró-labore) no período` : ""}${excl > 0 ? `; fora ${brl(excl)} de transferências entre suas contas, faturas e investimentos` : ""}.`,
       comoMelhorar: pontos === 150 ? "Mantenha a renda entrando pelos bancos conectados." : "Conecte todas as contas onde você recebe; renda que entra em banco não conectado não aparece aqui.",
     });
   }
@@ -244,7 +302,7 @@ export function computeScore(input: ScoreInput): ScoreResult {
       acoes.push("cubra o saldo negativo — o cheque especial tem os juros mais caros");
     }
     const recentes = new Set(series.slice(-3).map((m) => m.mes));
-    const mesesEncargo = new Set(input.transactions.filter((t) => t.category && DEBT_COST_CATEGORIES.has(t.category) && recentes.has(t.date.slice(0, 7))).map((t) => t.date.slice(0, 7)));
+    const mesesEncargo = new Set(scopeTxs.filter((t) => t.category && DEBT_COST_CATEGORIES.has(t.category) && recentes.has(t.date.slice(0, 7))).map((t) => t.date.slice(0, 7)));
     if (mesesEncargo.size) {
       pontos -= mesesEncargo.size >= 3 ? 50 : 30;
       motivos.push(`juros/multas por atraso ou cheque especial em ${mesesEncargo.size} dos últimos ${recentes.size} meses`);
@@ -311,7 +369,7 @@ export function computeScore(input: ScoreInput): ScoreResult {
   if ((label === "Excelente" || label === "Bom") && algumZerado) label = "Regular";
   const color = label === "Excelente" ? "green" : label === "Bom" ? "yellow" : label === "Regular" ? "orange" : "red";
 
-  return { score, label, color, criterios, capacidade, janela: { meses: series, mesesComDados: nMeses }, exclusoes };
+  return { score, label, color, criterios, capacidade, janela: { meses: series, mesesComDados: nMeses }, exclusoes, entreVisoes, categorias, scope };
 }
 
 function capitalize(s: string) { return s.charAt(0).toUpperCase() + s.slice(1); }

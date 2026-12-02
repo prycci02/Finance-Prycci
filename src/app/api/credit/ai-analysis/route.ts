@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
 import { requirePlan } from "@/lib/plan-guard";
 import { creditTotalsRow } from "@/lib/credit";
+import { loadScore } from "@/lib/score/load";
+import { scoreAIContext } from "@/lib/score/ai-context";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -33,28 +35,28 @@ export async function POST(request: Request) {
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey) return NextResponse.json({ error: "GEMINI_API_KEY não configurada" }, { status: 500 });
 
-    const [incomeRow, expenseRow, creditRow, investRow, banksRows] = await Promise.all([
-      sql`SELECT COALESCE(SUM(amount), 0)::float AS total FROM transactions WHERE user_id = ${userId} AND amount > 0 AND date >= NOW() - INTERVAL '30 days'`,
-      sql`SELECT COALESCE(SUM(ABS(amount)), 0)::float AS total FROM transactions WHERE user_id = ${userId} AND amount < 0 AND date >= NOW() - INTERVAL '30 days'`,
-      creditTotalsRow(userId),
-      sql`SELECT COALESCE(SUM(balance), 0)::float AS total FROM investments WHERE user_id = ${userId}`,
-      sql`SELECT institution_name FROM pluggy_items WHERE user_id = ${userId}`,
+    // Números do motor do score (contas Pessoais, renda/gastos reais) — a IA só explica.
+    const [r, creditRow, banksRows] = await Promise.all([
+      loadScore(userId, "pessoal"),
+      creditTotalsRow(userId, "pessoal"),
+      sql`SELECT institution_name FROM pluggy_items WHERE user_id = ${userId} AND status <> 'DELETED'`,
     ]);
-
-    const receita = num(incomeRow[0]?.total);
-    const gastos = num(expenseRow[0]?.total);
     const creditUsed = num(creditRow[0]?.used);
     const creditLimit = num(creditRow[0]?.lim);
-    const investido = num(investRow[0]?.total);
     const bancosInfo = banksRows.map((b) => `${b.institution_name} (${infosBancos[String(b.institution_name)] || "banco conectado"})`).join(", ");
 
     const prompt = `Você é um consultor de crédito brasileiro. Analise a situação de crédito do usuário e escreva 3 parágrafos curtos em português. Texto limpo sem markdown.
+Use SOMENTE os números abaixo, exatamente como estão (eles já foram calculados pelo app); não faça novas contas.
+Fale sempre como estimativa: a decisão de crédito é do banco.
 
-Dados: Receita R$${receita.toFixed(0)}, Gastos R$${gastos.toFixed(0)}, Crédito usado R$${creditUsed.toFixed(0)} de R$${creditLimit.toFixed(0)} limite, Investido R$${investido.toFixed(0)}, Bancos: ${bancosInfo || "nenhum"}.
+${scoreAIContext(r)}
 
-Parágrafo 1: Situação do crédito com valores reais.
-Parágrafo 2: Riscos e oportunidades nos bancos específicos.
-Parágrafo 3: Recomendação prática e direta.
+Cartões pessoais: R$ ${creditUsed.toFixed(2)} usados de R$ ${creditLimit.toFixed(2)} de limite informado.
+Bancos: ${bancosInfo || "nenhum"}.
+
+Parágrafo 1: Situação do crédito, citando o Score Prycci e os critérios que mais pesam.
+Parágrafo 2: Riscos e oportunidades (dívidas, cheque especial, uso do limite, bancos específicos).
+Parágrafo 3: Recomendação prática e direta, na ordem de maior impacto no score.
 
 Responda APENAS com JSON: {"analise":"Parágrafo 1.\\n\\nParágrafo 2.\\n\\nParágrafo 3."}`;
 

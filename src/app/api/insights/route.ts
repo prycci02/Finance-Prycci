@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireAuth } from "@/lib/api-auth";
 import { requirePlan } from "@/lib/plan-guard";
 import { creditTotalsRow, getActiveBalance } from "@/lib/credit";
+import { loadScore } from "@/lib/score/load";
+import { scoreAIContext } from "@/lib/score/ai-context";
 import sql from "@/lib/db";
 
 export const dynamic = "force-dynamic";
@@ -53,22 +55,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "GEMINI_API_KEY não configurada" }, { status: 500 });
     }
 
+    // Renda, gastos, categorias e histórico vêm do motor do score (contas Pessoais, valores reais)
     const [
-      balanceRow, creditRow, investRow, categoriesRows,
-      transacoesRows, incomeRow, banksRows, historicoRows, memorias,
+      balanceRow, creditRow, investRow, score,
+      transacoesRows, banksRows, memorias,
     ] = await Promise.all([
-      getActiveBalance(userId).then((total) => [{ total }]), // só conexões ativas
-      creditTotalsRow(userId),
+      getActiveBalance(userId, "pessoal").then((total) => [{ total }]), // contas pessoais ativas
+      creditTotalsRow(userId, "pessoal"),
       sql`SELECT COALESCE(SUM(balance), 0)::float AS total, COUNT(*)::int AS count FROM investments WHERE user_id = ${userId}`,
-      sql`SELECT COALESCE(category, 'Outros') AS category, SUM(ABS(amount))::float AS total FROM transactions WHERE user_id = ${userId} AND amount < 0 AND date >= NOW() - INTERVAL '30 days' GROUP BY category ORDER BY total DESC LIMIT 8`,
+      loadScore(userId, "pessoal"),
       sql`SELECT description, amount::float, date::text, category, ABS(amount)::float AS valor FROM transactions WHERE user_id = ${userId} AND date >= NOW() - INTERVAL '90 days' ORDER BY date DESC LIMIT 100`,
-      sql`SELECT COALESCE(SUM(amount), 0)::float AS total FROM transactions WHERE user_id = ${userId} AND amount > 0 AND date >= NOW() - INTERVAL '30 days'`,
-      sql`SELECT institution_name FROM pluggy_items WHERE user_id = ${userId}`,
-      sql`SELECT TO_CHAR(DATE_TRUNC('month', date), 'YYYY-MM') AS mes,
-             COALESCE(SUM(CASE WHEN amount > 0 THEN amount ELSE 0 END), 0)::float AS receita,
-             COALESCE(SUM(CASE WHEN amount < 0 THEN ABS(amount) ELSE 0 END), 0)::float AS gastos
-           FROM transactions WHERE user_id = ${userId} AND date >= NOW() - INTERVAL '90 days'
-           GROUP BY mes ORDER BY mes`,
+      sql`SELECT institution_name FROM pluggy_items WHERE user_id = ${userId} AND status <> 'DELETED'`,
       sql`SELECT type, content FROM ai_memory WHERE user_id = ${userId} ORDER BY updated_at DESC LIMIT 20`,
     ]);
 
@@ -76,22 +73,15 @@ export async function POST(request: Request) {
     const creditoUsado = num(creditRow[0]?.used);
     const creditoLimite = num(creditRow[0]?.lim);
     const investido = num(investRow[0]?.total);
-    const receitaMensal = num(incomeRow[0]?.total);
-    const gastoTotal = categoriesRows.reduce((s, c) => s + num(c.total), 0);
-    const saldoLiquido = receitaMensal - gastoTotal;
+    const receitaMensal = score.capacidade.rendaMedia;
+    const gastoTotal = score.capacidade.gastosMedios;
+    const categoriesRows = score.categorias.map((c) => ({ category: c.categoria, total: c.mediaMensal }));
     const percentualCredito = creditoLimite > 0 ? ((creditoUsado / creditoLimite) * 100).toFixed(0) : "0";
 
-    const gastosPorCategoria = categoriesRows
-      .map((c) => `- ${trad(String(c.category))}: R$ ${num(c.total).toFixed(2)}`)
-      .join("\n");
 
     const listaTransacoes = transacoesRows.map((t) =>
       `${t.date} | ${num(t.amount) > 0 ? "RECEITA" : "GASTO"} | R$ ${num(t.valor).toFixed(2)} | ${t.description} | ${t.category || "Outros"}`
     ).join("\n");
-
-    const historicoMensal = historicoRows
-      .map((h) => `- ${h.mes}: Receita R$ ${num(h.receita).toFixed(2)} | Gastos R$ ${num(h.gastos).toFixed(2)} | Líquido R$ ${(num(h.receita) - num(h.gastos)).toFixed(2)}`)
-      .join("\n");
 
     const bancosInfo = banksRows
       .map((b) => `- ${b.institution_name}: ${infosBancos[String(b.institution_name)] || "banco conectado"}`)
@@ -103,19 +93,10 @@ export async function POST(request: Request) {
 
     const prompt = `Você é um consultor financeiro pessoal brasileiro especialista. Analise os dados abaixo e escreva uma análise financeira personalizada em português brasileiro, sem usar markdown.
 
-DADOS FINANCEIROS (últimos 30 dias):
-- Saldo em contas: R$ ${saldo.toFixed(2)}
-- Receita: R$ ${receitaMensal.toFixed(2)}
-- Gastos: R$ ${gastoTotal.toFixed(2)}
-- Saldo líquido: R$ ${saldoLiquido.toFixed(2)}
-- Crédito: R$ ${creditoUsado.toFixed(2)} de R$ ${creditoLimite.toFixed(2)} (${percentualCredito}%)
-- Investido: R$ ${investido.toFixed(2)}
+${scoreAIContext(score, trad)}
 
-HISTÓRICO MENSAL (3 meses):
-${historicoMensal || "Sem histórico"}
-
-GASTOS POR CATEGORIA:
-${gastosPorCategoria || "Sem dados"}
+SALDOS ATUAIS (contas pessoais):
+- Saldo em contas: R$ ${saldo.toFixed(2)} | Crédito: R$ ${creditoUsado.toFixed(2)} de R$ ${creditoLimite.toFixed(2)} (${percentualCredito}%) | Investido: R$ ${investido.toFixed(2)}
 
 TRANSAÇÕES DETALHADAS (últimos 90 dias):
 ${listaTransacoes || "Sem transações"}
@@ -135,7 +116,8 @@ Escreva uma análise em 4 parágrafos curtos e objetivos (texto corrido, sem lis
 4. Próximos passos concretos
 
 Responda APENAS com este JSON:
-{"resumo":"frase curta de resumo","analise":"Parágrafo 1. Parágrafo 2. Parágrafo 3. Parágrafo 4.","score_saude":7}`;
+{"resumo":"frase curta de resumo","analise":"Parágrafo 1. Parágrafo 2. Parágrafo 3. Parágrafo 4."}
+Use os números do bloco DADOS CALCULADOS PELO APP exatamente como estão; não refaça contas.`;
 
     const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`;
     const geminiRes = await fetch(geminiUrl, {
@@ -177,7 +159,8 @@ Responda APENAS com este JSON:
     const analysis = {
       resumo: cleanMd(String(raw.resumo || "Análise indisponível.")),
       analise: cleanMd(String(raw.analise || raw.análise || "")),
-      score_saude: Number(raw.score_saude || 5),
+      // Nota de saúde (0–10) vem do Score Prycci calculado pelo código, não da IA
+      score_saude: Math.round(score.score / 100),
     };
 
     return NextResponse.json({

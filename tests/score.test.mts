@@ -107,8 +107,48 @@ test("faixas coerentes: critério zerado nunca dá 'Bom' nem 'Excelente'", () =>
   assert.equal(r.label, "Regular");
 });
 
+test("Pessoal x Empresa: só contas Pessoais contam; Empresa → Pessoal é renda (pró-labore); Pessoal → Empresa é gasto", () => {
+  const txs = ["2026-09", "2026-10", "2026-11"].flatMap((m) => [
+    tx("pj", `${m}-02`, 20000, { scope: "empresa" }),                        // receita da empresa: fora da visão Pessoal
+    tx("pj", `${m}-05`, -5000, { scope: "empresa" }), tx("pf", `${m}-05`, 5000, { scope: "pessoal" }),   // pró-labore
+    tx("pf", `${m}-08`, -1000, { scope: "pessoal" }), tx("pj", `${m}-08`, 1000, { scope: "empresa" }),   // aporte na empresa
+    tx("pf", `${m}-12`, -2000, { scope: "pessoal", accountKind: "card" }), // compra no cartão pessoal
+  ]);
+  const k = classifyTransactions(txs);
+  assert.equal(k.get(txs[2].id), "cross_in");
+  assert.equal(k.get(txs[1].id), "cross_out");
+  const r = computeScore(base({ transactions: txs }));
+  assert.equal(r.capacidade.rendaMedia, 5000, "só o pró-labore é renda pessoal");
+  assert.equal(r.capacidade.gastosMedios, 3000, "cartão 2.000 + aporte 1.000");
+  assert.equal(r.entreVisoes.recebido.valor, 15000);
+  assert.match(r.criterios[0].motivo, /pró-labore/);
+  // Visão Empresa (plano Business): receita 20.000 + aporte não é receita; pró-labore é gasto
+  const e = computeScore(base({ transactions: txs, scope: "empresa" }));
+  assert.equal(e.capacidade.rendaMedia, 20000);
+  assert.equal(e.capacidade.gastosMedios, 5000);
+});
+
+test("empresa pagando a fatura do cartão pessoal conta como renda Pessoal (não some como 'fatura')", () => {
+  const pag = tx("pj", "2026-11-10", -1200, { scope: "empresa" });
+  const credCartao = tx("pfcard", "2026-11-11", 1200, { scope: "pessoal", accountKind: "card" });
+  const k = classifyTransactions([pag, credCartao]);
+  assert.equal(k.get(pag.id), "cross_out");
+  assert.equal(k.get(credCartao.id), "cross_in");
+});
+
 test("sem nenhum mês fechado de dados → Indisponível", () => {
   const r = computeScore(base({ transactions: [tx("pf", "2026-12-01", 5000)] }));
   assert.equal(r.label, "Indisponível");
   assert.equal(r.score, 0);
+});
+
+test("bloco da IA leva os números calculados pelo código (renda, nota, critérios, categorias)", async () => {
+  const { scoreAIContext } = await import("../src/lib/score/ai-context.ts");
+  const r = computeScore(base());
+  const txt = scoreAIContext(r);
+  assert.match(txt, /não refaça contas/);
+  assert.match(txt, /Renda real média: R\$ 8\.000,00\/mês/);
+  assert.match(txt, new RegExp(`SCORE PRYCCI: ${r.score}/1000 — ${r.label}`));
+  assert.match(txt, /Reserva: 150\/150/);
+  assert.match(txt, /Shopping: R\$ 3\.000,00\/mês/);
 });

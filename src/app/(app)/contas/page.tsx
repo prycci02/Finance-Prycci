@@ -10,6 +10,7 @@ import { apiFetch } from "@/lib/api-client";
 import { useDateRange } from "@/contexts/date-range-context";
 import { BankAvatar } from "@/components/bank-avatar";
 import { BankConnections } from "@/components/bancos/bank-connections";
+import { AccountUsagePanel } from "@/components/contas/account-usage-panel";
 import {
   Landmark,
   ChevronLeft,
@@ -114,6 +115,7 @@ export default function ContasPage() {
 
       {/* Bancos conectados: status, última sincronização, reconectar e importar extrato */}
       <BankConnections />
+      <AccountUsagePanel />
 
       {/* Filtros */}
       <div className="flex items-center gap-2">
